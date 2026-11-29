@@ -73,10 +73,11 @@ import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { COURSES_LIST, Course, getCoursePriceDisplay, useCourseCatalog } from '../data/coursesData.ts';
 import { CourseCurriculumPlayer, CURRICULA_DATABASE } from './CourseCurriculumPlayer.tsx';
 import { getEnrolledCurricula } from '../lib/curriculumEnrollment.ts';
-import { watchEnrolledClassrooms } from '../lib/enrolledClassrooms.ts';
+import { getVerifiedClassroomCourseIds, watchEnrolledClassrooms } from '../lib/enrolledClassrooms.ts';
 
 interface StudentDashboardProps {
   student: StudentProfile;
+  classroomAccess: { status: 'loading' | 'ready' | 'error'; courseIds: string[] };
   onEnterClassroom: (courseTitle: string) => void;
   onLogout: () => void;
   onBackToHome: () => void;
@@ -88,6 +89,7 @@ interface StudentDashboardProps {
 
 export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   student,
+  classroomAccess,
   onEnterClassroom,
   onLogout,
   onBackToHome,
@@ -139,7 +141,9 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const [liveSubmissions, setLiveSubmissions] = useState<StudentTaskSubmission[]>([]);
   const [liveAnnouncements, setLiveAnnouncements] = useState<TeacherAnnouncement[]>([]);
   const [classroomSessions, setClassroomSessions] = useState<Record<string, LiveClassroomSession>>({});
-  const classroomSession = Object.values(classroomSessions).find(session => session.isLive) || null;
+  const classroomSession = Object.values(classroomSessions).find(session =>
+    session.isLive && classroomAccess.status === 'ready' && classroomAccess.courseIds.includes(session.courseId)
+  ) || null;
 
   // Submit task modal state
   const [showTaskSubmitModal, setShowTaskSubmitModal] = useState(false);
@@ -157,6 +161,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const [justifyProofName, setJustifyProofName] = useState('Constancia_Laboral_Hotel.pdf');
   const [showLivePopupAlert, setShowLivePopupAlert] = useState(true);
   const [alertCourseId, setAlertCourseId] = useState<string | null>(null);
+  const [endedClassroom, setEndedClassroom] = useState<{ courseId: string; courseTitle: string } | null>(null);
 
   // Real-time synchronization listeners
   useEffect(() => {
@@ -430,7 +435,9 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const studentEnrolledCoursesList = allCatalogCourses.filter(c => enrolledCatalogIds.has(c.id));
   const activeEnrolledCourse = studentEnrolledCoursesList[0] || null;
   const primaryCourseTitle = activeEnrolledCourse ? activeEnrolledCourse.title : '';
-  const enrolledCourseKey = studentEnrolledCoursesList.map(course => course.id).sort().join('|');
+  const enrolledCourseKey = classroomAccess.status === 'ready'
+    ? getVerifiedClassroomCourseIds(studentEnrolledCoursesList, classroomAccess.courseIds).sort().join('|')
+    : '';
 
   useEffect(() => {
     setClassroomSessions({});
@@ -440,10 +447,12 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       subscribeToClassroomSession,
       (courseId, session) => setClassroomSessions(previous => ({ ...previous, [courseId]: session })),
       session => {
+        setEndedClassroom(null);
         setAlertCourseId(session.courseId);
         setShowLivePopupAlert(true);
         notifyLiveClassStarted(session.courseTitle || 'Curso', session.teacherName || 'Docente');
       },
+      session => setEndedClassroom({ courseId: session.courseId, courseTitle: session.courseTitle }),
     );
   }, [enrolledCourseKey]);
 
@@ -863,6 +872,11 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             {/* ============================================================ */}
             {activeMenu === 'dashboard' && (
               <>
+                {classroomAccess.status === 'error' && (
+                  <p role="alert" className="p-3 rounded-xl border border-amber-500/50 text-amber-200 text-xs">
+                    No se pudieron verificar tus matrículas. Los avisos de clases están desactivados hasta recuperar la conexión.
+                  </p>
+                )}
                 {/* Real-Time Live Broadcast Banner from Teacher (Requirement 15: Course-specific) */}
                 {classroomSession?.isLive && studentEnrolledCoursesList.some(c => c.id === classroomSession.courseId) && (
 
@@ -3355,6 +3369,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
       {/* Floating Live Alert Popup for Enrolled Student */}
       {alertCourseId && classroomSessions[alertCourseId]?.isLive && showLivePopupAlert &&
+        classroomAccess.status === 'ready' && classroomAccess.courseIds.includes(alertCourseId) &&
         studentEnrolledCoursesList.some(c => c.id === alertCourseId) && (
         <div className="fixed bottom-6 right-6 z-50 max-w-sm w-full bg-[#030914] border-2 border-red-500 rounded-2xl p-4 shadow-2xl text-white shadow-red-500/30 animate-fadeIn">
           <div className="flex items-start justify-between gap-3 mb-2">
@@ -3399,6 +3414,22 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             >
               <Play className="w-3.5 h-3.5 fill-white" />
               <span>Unirse a la Clase en Vivo</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {endedClassroom && classroomAccess.status === 'ready' &&
+        classroomAccess.courseIds.includes(endedClassroom.courseId) &&
+        studentEnrolledCoursesList.some(course => course.id === endedClassroom.courseId) && (
+        <div role="status" className="fixed bottom-6 left-6 z-50 max-w-sm w-full bg-[#030914] border border-cyan-500 rounded-2xl p-4 shadow-2xl text-white">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-sm font-bold">La clase ha finalizado</p>
+              <p className="text-xs text-cyan-300 mt-1">{endedClassroom.courseTitle}</p>
+            </div>
+            <button type="button" onClick={() => setEndedClassroom(null)} aria-label="Cerrar aviso de clase finalizada" className="p-1 text-slate-400 hover:text-white">
+              <X className="w-4 h-4" />
             </button>
           </div>
         </div>

@@ -5,6 +5,14 @@ type ClassroomSubscribe = (
   courseId: string,
 ) => () => void;
 
+export function getVerifiedClassroomCourseIds(
+  enrolledCourses: Array<{ id: string }>,
+  verifiedCourseIds: string[],
+): string[] {
+  const verified = new Set(verifiedCourseIds);
+  return enrolledCourses.map(course => course.id).filter(id => verified.has(id));
+}
+
 export function hasEnrolledClassroom(
   reference: string,
   courseIds: string[],
@@ -20,6 +28,7 @@ export function watchEnrolledClassrooms(
   subscribe: ClassroomSubscribe,
   onSession: (courseId: string, session: LiveClassroomSession) => void,
   onStarted: (session: LiveClassroomSession) => void,
+  onEnded?: (session: LiveClassroomSession) => void,
 ): () => void {
   let active = true;
   const unsubscribe: Array<() => void> = [];
@@ -30,6 +39,7 @@ export function watchEnrolledClassrooms(
         if (!active || session.courseId !== courseId) return;
         onSession(courseId, session);
         if (session.isLive && !wasLive) onStarted(session);
+        if (!session.isLive && wasLive) onEnded?.(session);
         wasLive = session.isLive;
       }, courseId));
     }

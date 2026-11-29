@@ -4,6 +4,7 @@ import {
   setDoc, 
   updateDoc, 
   onSnapshot, 
+  getDocFromServer,
   getDocs,
   query,
   where,
@@ -24,6 +25,7 @@ import {
   INITIAL_ABSENCE_JUSTIFICATIONS,
   INITIAL_TEACHER_ANNOUNCEMENTS
 } from '../data/instructorData';
+import { findActiveTeacherClassrooms } from './teacherLiveClassrooms.ts';
 
 // Initial tasks seed - Real tasks are created by teachers from their studio
 export const INITIAL_TASKS: LiveTask[] = [];
@@ -478,14 +480,22 @@ export async function createTeacherAnnouncement(data: {
 // ==========================================
 // 5. LIVE VIRTUAL CLASSROOM SYNC
 // ==========================================
+export function getActiveTeacherClassrooms(courseIds: string[]) {
+  return findActiveTeacherClassrooms(courseIds, async courseId => {
+    const snapshot = await getDocFromServer(doc(db, 'classroom_sessions', `live_${courseId}`));
+    return snapshot.exists() ? snapshot.data() : null;
+  });
+}
+
 export function subscribeToClassroomSession(
   callback: (session: LiveClassroomSession) => void,
-  courseId?: string
+  courseId?: string,
+  options?: { emitInitial?: boolean },
 ): () => void {
   const initialSession = courseId
     ? { ...INITIAL_CLASSROOM_SESSION, courseId, courseTitle: '' }
     : INITIAL_CLASSROOM_SESSION;
-  callback(initialSession);
+  if (options?.emitInitial !== false) callback(initialSession);
 
   let unsubscribeFirestore = () => {};
   try {

@@ -39,6 +39,7 @@ import {
   subscribeToJustifications,
   subscribeToAnnouncements,
   subscribeToClassroomSession,
+  getActiveTeacherClassrooms,
   createLiveTask,
   gradeStudentSubmission,
   reviewStudentJustification,
@@ -348,7 +349,9 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   const [isLiveActive, setIsLiveActive] = useState(false);
   const [isStartingLive, setIsStartingLive] = useState(false);
   const [isEndingLive, setIsEndingLive] = useState(false);
+  const [liveConflictMessage, setLiveConflictMessage] = useState<string | null>(null);
   const liveStartPending = useRef(false);
+  const liveCheckPending = useRef(false);
   const liveEndPending = useRef(false);
   const [isMicOn, setIsMicOn] = useState(true);
   const [isCamOn, setIsCamOn] = useState(true);
@@ -421,7 +424,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
         text: m.text,
         time: m.time
       })));
-    }, liveCourseId) : () => {};
+    }, liveCourseId, { emitInitial: false }) : () => {};
 
     return () => {
       unsubTasks();
@@ -660,8 +663,39 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   };
 
   // Live Broadcast Handlers (Requirements 12 & 16)
-  const handleOpenStartLiveModal = (courseId?: string) => {
+  const handleOpenStartLiveModal = async (courseId?: string) => {
+    if (liveCheckPending.current || liveStartPending.current || liveEndPending.current) return;
     const targetCourse = courses.find(c => c.id === courseId) || courses[0];
+    if (!targetCourse) {
+      showToast('Por favor selecciona un curso para iniciar la clase.');
+      return;
+    }
+    liveCheckPending.current = true;
+    try {
+      const activeClasses = await getActiveTeacherClassrooms(courses.map(course => course.id));
+      const activeClass = activeClasses.find(session => session.courseId !== targetCourse.id);
+      if (activeClass) {
+        setSelectedLiveCourseId(activeClass.courseId);
+        setIsLiveActive(true);
+        setActiveTab('classroom');
+        setLiveConflictMessage(`Finaliza primero la clase de ${activeClass.courseTitle} antes de iniciar otra.`);
+        return;
+      }
+      if (activeClasses.some(session => session.courseId === targetCourse.id)) {
+        setSelectedLiveCourseId(targetCourse.id);
+        setIsLiveActive(true);
+        setActiveTab('classroom');
+        showToast('Esta clase ya está activa. Puedes reconectarte o finalizarla.');
+        return;
+      }
+    } catch (error) {
+      console.warn('No se pudieron verificar las clases activas:', error);
+      showToast('No se pudieron verificar las clases activas. Comprueba tu conexión e inténtalo de nuevo.');
+      return;
+    } finally {
+      liveCheckPending.current = false;
+    }
+    setLiveConflictMessage(null);
     setSelectedLiveCourseId(targetCourse?.id || '');
     setLiveSectionName('Sección 1: Sesión Práctica Interactiva');
     setShowLiveConfirmDialog(false);
@@ -678,16 +712,34 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
     liveStartPending.current = true;
     setIsStartingLive(true);
 
-    // 1. Cerrar ventana modal y cambiar de pestaña de inmediato sin demoras
-    setIsLiveSetupModalOpen(false);
-    setShowLiveConfirmDialog(false);
-    setActiveTab('classroom');
-    userWantsCamOff.current = false;
-
-    const reconnecting = isLiveActive;
-    showToast(reconnecting ? 'Reconectando a la clase...' : `Iniciando clase para ${matchedCourse.title}...`);
-
+    let mediaStarting = false;
     try {
+      const activeClasses = await getActiveTeacherClassrooms(courses.map(course => course.id));
+      const activeClass = activeClasses.find(session => session.courseId !== matchedCourse.id);
+      if (activeClass) {
+        setSelectedLiveCourseId(activeClass.courseId);
+        setIsLiveActive(true);
+        setIsLiveSetupModalOpen(false);
+        setShowLiveConfirmDialog(false);
+        setActiveTab('classroom');
+        setLiveConflictMessage(`Finaliza primero la clase de ${activeClass.courseTitle} antes de iniciar otra.`);
+        return;
+      }
+      if (liveKitRoomRef.current) {
+        setActiveTab('classroom');
+        setIsLiveSetupModalOpen(false);
+        setShowLiveConfirmDialog(false);
+        showToast('Ya estás conectado a una clase. Finalízala antes de iniciar otra.');
+        return;
+      }
+      const reconnecting = activeClasses.some(session => session.courseId === matchedCourse.id);
+      setLiveConflictMessage(null);
+      setIsLiveSetupModalOpen(false);
+      setShowLiveConfirmDialog(false);
+      setActiveTab('classroom');
+      userWantsCamOff.current = false;
+      showToast(reconnecting ? 'Reconectando a la clase...' : `Iniciando clase para ${matchedCourse.title}...`);
+      mediaStarting = true;
       cameraRequestRevision.current++;
       stopCameraStream();
       const { room } = await createLiveKitSession({
@@ -740,6 +792,10 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
     } catch (error) {
       if (!mountedRef.current) return;
       console.warn('No se pudo iniciar el aula:', error);
+      if (!mediaStarting) {
+        showToast('No se pudieron verificar las clases activas. Comprueba tu conexión e inténtalo de nuevo.');
+        return;
+      }
       stopWatchingRoomRef.current();
       const room = liveKitRoomRef.current;
       liveKitRoomRef.current = null;
@@ -793,6 +849,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
       setIsScreenSharing(false);
       if (isRecording) stopRecording();
       setIsLiveActive(false);
+      setLiveConflictMessage(null);
       showToast('Clase virtual finalizada.');
     }
   };
@@ -3672,6 +3729,11 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
             {/* TAB 5: AULA VIRTUAL EN VIVO */}
             {activeTab === 'classroom' && (
               <div className="space-y-4">
+                {liveConflictMessage && (
+                  <p role="alert" className="rounded-xl border border-amber-500/60 bg-amber-950/40 p-3 text-xs font-bold text-amber-200">
+                    {liveConflictMessage}
+                  </p>
+                )}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <div className="flex items-center gap-2 mb-1 flex-wrap">
@@ -3795,6 +3857,16 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                         <span className="font-bold text-white">{instructor.displayName}</span>
                         <span className="text-cyan-400">(Docente Titular)</span>
                       </div>
+                      {connectedStudents.some(student => student.camera) && (
+                        <div aria-label="Cámaras de estudiantes" className="absolute bottom-3 right-3 z-10 max-w-[60%] flex gap-2 overflow-x-auto overscroll-contain">
+                          {connectedStudents.map(student => student.camera && (
+                            <div key={student.identity} className="relative w-28 sm:w-36 aspect-video shrink-0 overflow-hidden rounded-lg border border-cyan-500/50 bg-slate-950">
+                              <LiveKitVideo track={student.camera} muted className="w-full h-full object-cover" />
+                              <span className="absolute bottom-0 inset-x-0 bg-slate-950/80 px-1.5 py-0.5 text-[10px] font-bold text-white truncate">{student.name}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
 
                     {/* Stage Control Bar */}

@@ -121,7 +121,7 @@ export default function App() {
 
   useEffect(() => {
     const uid = activeStudent?.uid;
-    if (!verifiedEnrollmentsEnabled || !uid) return;
+    if (!uid) return;
     let active = true;
     setVerifiedEnrollments({ uid, status: 'loading', courseIds: [] });
     try {
@@ -542,6 +542,9 @@ export default function App() {
     return (
       <StudentDashboard
         student={displayedStudent}
+        classroomAccess={verifiedEnrollments?.uid === displayedStudent.uid
+          ? verifiedEnrollments
+          : { status: 'loading', courseIds: [] }}
         onEnterClassroom={handleEnterClassroom}
         onLogout={handleLogout}
         onBackToHome={() => {

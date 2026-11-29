@@ -88,6 +88,8 @@ export const VirtualClassroom: React.FC<VirtualClassroomProps> = ({
   
   // Real-time synchronization state & WebRTC refs
   const [classroomSession, setClassroomSession] = useState<LiveClassroomSession | null>(null);
+  const [classEnded, setClassEnded] = useState(false);
+  const seenLiveCourseRef = useRef<string | null>(null);
   const liveKitRoomRef = useRef<Room | null>(null);
   const liveKitCourseRef = useRef<string | null>(null);
   const chatContainerRef = useRef<HTMLDivElement | null>(null);
@@ -125,6 +127,14 @@ export const VirtualClassroom: React.FC<VirtualClassroomProps> = ({
       const matchesCourse = Boolean(session.isLive && currentCourseObj?.id &&
         session.courseId === currentCourseObj.id);
       sessionLive = matchesCourse;
+      if (matchesCourse && currentCourseObj) {
+        seenLiveCourseRef.current = currentCourseObj.id;
+        setClassEnded(false);
+      } else if (!session.isLive && currentCourseObj?.id &&
+          session.courseId === currentCourseObj.id && seenLiveCourseRef.current === currentCourseObj.id) {
+        seenLiveCourseRef.current = null;
+        setClassEnded(true);
+      }
 
       if (matchesCourse && currentCourseObj && liveKitCourseRef.current !== currentCourseObj.id) {
         const revision = ++connectionRevision;
@@ -186,7 +196,7 @@ export const VirtualClassroom: React.FC<VirtualClassroomProps> = ({
       } else if (!matchesCourse) {
         setChatMessages([]); // Clear chat when session ends
       }
-    }, currentCourseObj?.id);
+    }, currentCourseObj?.id, { emitInitial: false });
 
     return () => {
       disposed = true;
@@ -202,22 +212,6 @@ export const VirtualClassroom: React.FC<VirtualClassroomProps> = ({
 
   // Exit confirmation modal state (Requirement 13)
   const [showExitConfirmModal, setShowExitConfirmModal] = useState(false);
-  // Monitor when teacher ends the class and notify student
-  useEffect(() => {
-    if (classroomSession && !classroomSession.isLive && liveKitConnected) {
-      console.log('⚠️  Teacher has ended the live class');
-      if (liveKitRoomRef.current) {
-        liveKitRoomRef.current.disconnect();
-        liveKitRoomRef.current = null;
-      }
-      setLiveKitConnected(false);
-      setChatMessages([]); // Clear chat
-      
-      // Show notification
-      alert('El profesor ha finalizado la clase en vivo');
-    }
-  }, [classroomSession?.isLive, liveKitConnected]);
-
   // Auto-scroll chat to bottom when new messages arrive
   useEffect(() => {
     if (chatContainerRef.current) {
@@ -472,14 +466,16 @@ export const VirtualClassroom: React.FC<VirtualClassroomProps> = ({
           </div>
           <div>
             <span className="px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider bg-amber-950/80 text-amber-300 border border-amber-500/40 inline-block mb-2">
-              Clase Offline • Transmisión No Iniciada
+              {classEnded ? 'Clase finalizada' : 'Clase Offline • Transmisión No Iniciada'}
             </span>
-            <h2 className="text-xl font-black text-white">Aula Virtual en Espera</h2>
+            <h2 className="text-xl font-black text-white">{classEnded ? 'El profesor ha finalizado la clase' : 'Aula Virtual en Espera'}</h2>
             <p className="text-xs text-slate-300 mt-2 leading-relaxed">
-              El docente <strong className="text-white">{courseInstructor}</strong> aún no ha iniciado la transmisión en vivo para el curso <strong className="text-cyan-300">"{courseTitle}"</strong>.
+              {classEnded
+                ? <>La clase en vivo de <strong className="text-cyan-300">"{courseTitle}"</strong> ha terminado.</>
+                : <>El docente <strong className="text-white">{courseInstructor}</strong> aún no ha iniciado la transmisión en vivo para el curso <strong className="text-cyan-300">"{courseTitle}"</strong>.</>}
             </p>
             <p className="text-[11px] text-slate-400 mt-2">
-              Por políticas académicas de Punta Cana Academy, los estudiantes no pueden ingresar a aulas inactivas. Esta sala se activará automáticamente tan pronto el profesor comience la transmisión.
+              {classEnded ? 'Puedes volver a tu panel o esperar una nueva transmisión.' : 'Esta sala se activará automáticamente cuando el profesor comience la transmisión.'}
             </p>
           </div>
 
@@ -498,9 +494,9 @@ export const VirtualClassroom: React.FC<VirtualClassroomProps> = ({
   }
 
   return (
-    <div className="min-h-screen lg:h-[100dvh] lg:min-h-0 lg:overflow-hidden bg-[#040814] text-slate-200 flex flex-col">
+    <div className="h-[100dvh] min-h-0 overflow-hidden bg-[#040814] text-slate-200 flex flex-col">
       {/* Top Bar */}
-      <header className="bg-[#070e1c] border-b border-slate-800/80 px-4 sm:px-6 py-3 flex items-center justify-between gap-3 sticky top-0 z-30">
+      <header className="shrink-0 bg-[#070e1c] border-b border-slate-800/80 px-4 sm:px-6 py-3 flex items-center justify-between gap-3 z-30">
         <div className="flex items-center gap-3 sm:gap-4 overflow-hidden">
           <button
             onClick={() => setShowExitConfirmModal(true)}
@@ -555,13 +551,13 @@ export const VirtualClassroom: React.FC<VirtualClassroomProps> = ({
       </header>
 
       {/* Main Container: Video stage & Right Sidebar */}
-      <div className="flex-1 min-h-0 flex flex-col lg:flex-row lg:overflow-hidden">
+      <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
         
         {/* Left: Video & Meeting Stage */}
-        <div className="flex-1 flex flex-col bg-[#020612] p-3 sm:p-5 overflow-y-auto">
+        <div className="flex-none max-h-[45%] lg:flex-1 lg:max-h-none lg:min-w-0 flex flex-col bg-[#020612] p-3 sm:p-5 overflow-y-auto">
           
           {/* Main Stage Video */}
-          <div className="relative w-full aspect-video max-h-[65vh] bg-[#070e1c] rounded-2xl border border-cyan-500/20 shadow-2xl overflow-hidden flex items-center justify-center group">
+          <div className="relative w-full shrink-0 aspect-video max-h-[30dvh] lg:max-h-[65vh] bg-[#070e1c] rounded-2xl border border-cyan-500/20 shadow-2xl overflow-hidden flex items-center justify-center group">
             
             {teacherVideo && liveKitConnected && (
               <LiveKitVideo track={teacherVideo} playing={isPlaying} onPlaybackError={handleVideoPlaybackError} className="w-full h-full object-contain" />
@@ -765,7 +761,7 @@ export const VirtualClassroom: React.FC<VirtualClassroomProps> = ({
         </div>
 
         {/* Right Sidebar: Tabs for Temario, Chat, Tutor IA */}
-        <aside className="w-full lg:w-96 bg-[#070e1c] border-t lg:border-t-0 lg:border-l border-slate-800/80 flex flex-col h-[500px] lg:h-auto lg:min-h-0 shrink-0">
+        <aside className="w-full lg:w-96 bg-[#070e1c] border-t lg:border-t-0 lg:border-l border-slate-800/80 flex flex-col flex-1 lg:flex-none min-h-0">
           
           {/* Tab Selector Buttons */}
           <div className="grid grid-cols-3 border-b border-slate-800 p-2 gap-1 bg-slate-900/60">
@@ -808,7 +804,7 @@ export const VirtualClassroom: React.FC<VirtualClassroomProps> = ({
 
           {/* TAB 1: TEMARIO DIVIDIDO POR UNIDADES Y TEMAS */}
           {activeTab === 'temario' && (
-            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-4">
+            <div aria-label="Temario del curso" tabIndex={0} className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-4">
               <div className="flex items-center justify-between text-xs text-slate-400 border-b border-slate-800 pb-2">
                 <span>Estructura Oficial del Programa</span>
                 <span className="text-cyan-400 font-bold">{completedTopics} de {totalTopics} temas</span>
@@ -872,14 +868,14 @@ export const VirtualClassroom: React.FC<VirtualClassroomProps> = ({
           {/* TAB 2: LIVE CHAT */}
           {activeTab === 'chat' && (
             <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-              <div ref={chatContainerRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-3 flex flex-col">
+              <div ref={chatContainerRef} aria-label="Mensajes del aula" tabIndex={0} className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-3 flex flex-col">
                 {chatMessages.length === 0 ? (
                   <div className="flex items-center justify-center h-full text-slate-400 text-xs">
                     Los mensajes aparecerán aquí cuando comience la clase
                   </div>
                 ) : (
                   chatMessages.map((msg, i) => (
-                    <div key={i} className={`p-2.5 rounded-xl text-xs space-y-0.5 ${msg.isUser ? 'bg-cyan-950/40 border border-cyan-500/30 ml-4' : 'bg-slate-900/70 border border-slate-800 mr-4'}`}>
+                    <div key={i} className={`shrink-0 p-2.5 rounded-xl text-xs space-y-0.5 ${msg.isUser ? 'bg-cyan-950/40 border border-cyan-500/30 ml-4' : 'bg-slate-900/70 border border-slate-800 mr-4'}`}>
                       <div className="flex items-center justify-between text-[10px] text-slate-400">
                         <span className="font-bold text-cyan-300">{msg.sender}</span>
                         <span>{msg.time}</span>
