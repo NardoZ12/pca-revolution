@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Course, getAllCourses } from '../data/coursesData.ts';
+import { Course, getCoursePriceDisplay, useCourseCatalog } from '../data/coursesData.ts';
 import { 
   Clock, 
   ArrowRight, 
@@ -109,7 +109,7 @@ const AnimatedCourseCard: React.FC<AnimatedCourseCardProps> = ({ course, index, 
 
         {/* Highlights */}
         <div className="space-y-1.5 mb-5 pt-2 border-t border-cyan-950/40">
-          {course.highlights.slice(0, 2).map((h, i) => (
+          {(Array.isArray(course.highlights) ? course.highlights : []).slice(0, 2).map((h, i) => (
             <div key={i} className="flex items-center gap-2 text-xs text-slate-300">
               <Check className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
               <span className="truncate">{h}</span>
@@ -127,15 +127,15 @@ const AnimatedCourseCard: React.FC<AnimatedCourseCardProps> = ({ course, index, 
           </div>
           <div className="flex items-center gap-1 font-semibold text-white bg-cyan-950/50 px-2.5 py-0.5 rounded-md border border-cyan-500/20">
             <span className="text-cyan-300 text-[11px]">Modalidad</span>
-            <span>Híbrida</span>
+            <span>{course.modality}</span>
           </div>
         </div>
 
         {/* Price & Gold Button: Gratis con Pro Caribe */}
         <div className="p-2.5 rounded-xl bg-slate-900/80 border border-amber-500/20 space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] uppercase font-bold text-slate-400">Precio Individual:</span>
-            <span className="text-sm font-black text-cyan-300">$79.99 USD</span>
+            <span className="text-[10px] uppercase font-bold text-slate-400">{getCoursePriceDisplay(course).label}:</span>
+            <span className="text-sm font-black text-cyan-300">{getCoursePriceDisplay(course).value}</span>
           </div>
           
           <button
@@ -149,10 +149,10 @@ const AnimatedCourseCard: React.FC<AnimatedCourseCardProps> = ({ course, index, 
               }
             }}
             className="w-full py-2 px-3 rounded-lg bg-gradient-to-r from-amber-300 via-yellow-400 to-amber-500 hover:from-amber-400 hover:to-amber-600 text-slate-950 text-xs font-black uppercase tracking-wider shadow-md shadow-amber-500/20 flex items-center justify-center gap-1.5 transition-all cursor-pointer border border-amber-200"
-            title="Totalmente gratis con tu membresía activa del Plan Pro Caribe"
+            title="Consultar la membresía Pro Caribe"
           >
             <Sparkles className="w-3.5 h-3.5 text-slate-950 fill-slate-950" />
-            <span>Gratis con Pro Caribe</span>
+            <span>Consultar Pro Caribe</span>
           </button>
         </div>
 
@@ -185,8 +185,7 @@ export const CoursesSection: React.FC<CoursesSectionProps> = ({
   onOpenPricing,
   onOpenSignUp
 }) => {
-  // Requirement 2: Show only a preview on the index page (first 3 courses), and button "Ver más cursos"
-  const previewCourses = getAllCourses().slice(0, 3);
+  const { courses, error } = useCourseCatalog();
 
   return (
     <section className="relative z-20 py-16 sm:py-20 px-4 sm:px-6 max-w-7xl mx-auto selection:bg-cyan-500/30 font-sans">
@@ -198,11 +197,12 @@ export const CoursesSection: React.FC<CoursesSectionProps> = ({
         <p className="text-slate-300 max-w-2xl mx-auto text-xs sm:text-sm md:text-base leading-relaxed">
           Punta Cana Academy combina aprendizaje práctico, acompañamiento docente y flexibilidad para preparar a estudiantes y profesionales del turismo, tecnología y negocios.
         </p>
+        <p className="mt-3 text-xs text-amber-300">Las compras, inscripciones y activaciones de membresía están temporalmente suspendidas.</p>
       </div>
 
       {/* Course Cards Preview Grid (Top 3 on Index) */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6 mb-12">
-        {previewCourses.map((course, index) => (
+        {courses.map((course, index) => (
           <AnimatedCourseCard
             key={course.id}
             course={course}
@@ -213,6 +213,7 @@ export const CoursesSection: React.FC<CoursesSectionProps> = ({
           />
         ))}
       </div>
+      {error && <p role="alert" className="mb-6 text-center text-sm text-amber-300">{error}</p>}
 
       {/* Requirement 2: Botón 'Ver más cursos' que lleva a la página dedicada a los cursos */}
       <div className="flex justify-center">

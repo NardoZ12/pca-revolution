@@ -9,6 +9,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export default defineConfig(() => {
   return {
     plugins: [react(), tailwindcss()],
+    define: {
+      __PCA_VERCEL_PREVIEW__: JSON.stringify(process.env.VERCEL_ENV === 'preview'),
+    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

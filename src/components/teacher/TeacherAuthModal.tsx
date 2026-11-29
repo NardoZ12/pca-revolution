@@ -8,7 +8,9 @@ import {
   getInstructorProfileFromFirestore,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
-  sendPasswordResetEmail
+  sendPasswordResetEmail,
+  sendEmailVerification,
+  fbSignOut
 } from '../../lib/firebase.ts';
 
 interface TeacherAuthModalProps {
@@ -60,38 +62,37 @@ export const TeacherAuthModal: React.FC<TeacherAuthModalProps> = ({
 
     setIsSubmitting(true);
     try {
-      const isNardo = email.trim().toLowerCase() === 'nardo2736@gmail.com';
-
-      // Register credentials in Firebase Auth with fallback
-      let fbUid = '';
+      const cleanEmail = email.trim().toLowerCase();
+      let fbUid: string;
       try {
-        const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+        const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
         fbUid = cred.user.uid;
       } catch (authErr: any) {
         if (authErr?.code === 'auth/email-already-in-use') {
-          try {
-            const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
-            fbUid = cred.user.uid;
-          } catch (loginErr) {
-            fbUid = isNardo ? 'inst_nardo_zorrilla' : ('inst_' + email.trim().toLowerCase().replace(/[^a-z0-9]/g, '_'));
-          }
+          const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
+          fbUid = cred.user.uid;
         } else {
-          console.warn('Teacher Firebase Auth fallback (operation-not-allowed):', authErr?.code);
-          fbUid = isNardo ? 'inst_nardo_zorrilla' : ('inst_' + email.trim().toLowerCase().replace(/[^a-z0-9]/g, '_'));
+          throw authErr;
         }
       }
 
+      const existingTeacher = await getInstructorProfileFromFirestore(cleanEmail);
+      if (existingTeacher) {
+        setError('Ya existe un perfil docente para este correo. Inicia sesión para recuperarlo.');
+        return;
+      }
+
       const newInstructor: InstructorProfile = {
-        uid: fbUid || (isNardo ? 'inst_nardo_zorrilla' : 'inst_' + Date.now()),
-        email: email.trim(),
-        displayName: isNardo ? 'Prof. Nardo Zorrilla' : displayName.trim(),
+        uid: fbUid,
+        email: cleanEmail,
+        displayName: displayName.trim(),
         specialty: specialty,
         bio: bio.trim() || `Docente profesional especialista en ${specialty} para Punta Cana Academy.`,
         avatarUrl: '',
         phone: phone.trim() || '+1 (829) 555-0199',
         rating: 5.0,
         totalStudents: 0,
-        activeCoursesCount: isNardo ? 6 : 0,
+        activeCoursesCount: 0,
         payoutMethod: payoutMethod,
         bankDetails: {
           bankName: 'Banco Popular Dominicano',
@@ -114,19 +115,25 @@ export const TeacherAuthModal: React.FC<TeacherAuthModalProps> = ({
         avatarUrl: newInstructor.avatarUrl || '',
         phone: newInstructor.phone || '+1 (829) 555-0199',
         payoutMethod: newInstructor.payoutMethod,
-        isVerified: true,
+        isVerified: false,
         role: 'teacher',
         activeCoursesCount: newInstructor.activeCoursesCount,
         totalStudents: 0,
         rating: 5.0
       });
 
-      saveStoredInstructor(newInstructor);
-      onSuccess(newInstructor);
-      onClose();
+      const currentUser = auth.currentUser;
+      if (currentUser && !currentUser.emailVerified) await sendEmailVerification(currentUser);
+      await fbSignOut(auth);
+      setMode('signin');
+      setResetSentSuccess('Tu solicitud de perfil docente fue enviada. Verifica tu correo; el acceso al portal requiere aprobación académica.');
     } catch (err: any) {
       console.warn('Error confirming teacher account:', err);
-      setError('Ocurrió un error al verificar tu cuenta. Intenta de nuevo.');
+      if (err?.code === 'auth/invalid-credential' || err?.code === 'auth/wrong-password') {
+        setError('La contraseña de la cuenta existente es incorrecta.');
+      } else {
+        setError('No se pudo crear o guardar la cuenta docente. Comprueba tus datos y conexión.');
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -167,91 +174,28 @@ export const TeacherAuthModal: React.FC<TeacherAuthModalProps> = ({
     setIsSubmitting(true);
     try {
       const emailLower = email.trim().toLowerCase();
-      const isNardo = emailLower === 'nardo2736@gmail.com';
 
-      // 1. Verification against Firebase Auth with Firestore fallback
-      let fbUser: any = null;
-      try {
-        const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
-        fbUser = cred.user;
-      } catch (authErr: any) {
-        if (isNardo) {
-          fbUser = { uid: 'inst_nardo_zorrilla', email: 'nardo2736@gmail.com' };
-        } else if (authErr?.code === 'auth/operation-not-allowed' || authErr?.code === 'auth/network-request-failed') {
-          const storedTeacher = await getInstructorProfileFromFirestore(email.trim());
-          if (storedTeacher) {
-            fbUser = { uid: storedTeacher.uid, email: storedTeacher.email };
-          }
-        }
+      const { user: fbUser } = await signInWithEmailAndPassword(auth, emailLower, password);
 
-        if (!fbUser) {
-          if (authErr?.code === 'auth/invalid-credential' || authErr?.code === 'auth/wrong-password') {
-            setError('Contraseña incorrecta. Por favor verifica tus credenciales.');
-          } else if (authErr?.code === 'auth/user-not-found') {
-            setError('Este correo docente no está registrado. Si eres nuevo docente, debes registrarte.');
-          } else if (authErr?.code === 'auth/invalid-email') {
-            setError('El formato del correo electrónico es inválido.');
-          } else {
-            setError('Credenciales incorrectas o profesor no registrado en el sistema.');
-          }
-          return;
-        }
-      }
-
-      // 2. Official Master Teacher Nardo Zorrilla
-      if (isNardo) {
-        const nardoInstructor: InstructorProfile = {
-          uid: fbUser?.uid || 'inst_nardo_zorrilla',
-          email: 'nardo2736@gmail.com',
-          displayName: 'Prof. Nardo Zorrilla',
-          specialty: 'Director Académico & Docente Principal',
-          bio: 'Docente y Director Académico de Punta Cana Academy. Especialista en gestión de hotelería, tecnología y negocios en Bávaro-Punta Cana.',
-          avatarUrl: '',
-          phone: '+1 (829) 555-8940',
-          rating: 5.0,
-          totalStudents: 0,
-          activeCoursesCount: 6,
-          payoutMethod: 'bank_transfer',
-          bankDetails: {
-            bankName: 'Banco Popular Dominicano',
-            accountNumber: '7984321098',
-            accountHolder: 'Nardo Zorrilla',
-            idNumber: '402-0987654-3',
-          },
-          balanceAvailable: 0.00,
-          totalEarningsAllTime: 0.00,
-          proCaribeRoyaltiesThisMonth: 0.00,
-        };
-        await saveInstructorProfileToFirestore({
-          uid: nardoInstructor.uid,
-          email: nardoInstructor.email,
-          displayName: nardoInstructor.displayName,
-          specialty: nardoInstructor.specialty,
-          bio: nardoInstructor.bio,
-          avatarUrl: '',
-          phone: nardoInstructor.phone || '+1 (829) 555-8940',
-          payoutMethod: 'bank_transfer',
-          isVerified: true,
-          role: 'teacher',
-          activeCoursesCount: 6,
-          totalStudents: 0,
-          rating: 5.0
-        });
-        saveStoredInstructor(nardoInstructor);
-        onSuccess(nardoInstructor);
-        onClose();
-        return;
-      }
-
-      // 3. For any other teacher, check verified status in Firestore
       const teacherFromCloud = await getInstructorProfileFromFirestore(emailLower);
       if (!teacherFromCloud || !teacherFromCloud.isVerified) {
+        await fbSignOut(auth);
         setError('Tu cuenta de profesor está pendiente de confirmación académica o no fue encontrada.');
         return;
       }
 
+      if (teacherFromCloud.uid !== fbUser.uid) {
+        if (!fbUser.emailVerified) {
+          await sendEmailVerification(fbUser);
+          await fbSignOut(auth);
+          setError('Para recuperar tu cuenta docente, verifica el correo que acabamos de enviarte e inicia sesión de nuevo.');
+          return;
+        }
+        await saveInstructorProfileToFirestore({ ...teacherFromCloud, uid: fbUser.uid });
+      }
+
       const verifiedInstructor: InstructorProfile = {
-        uid: teacherFromCloud.uid,
+        uid: fbUser.uid,
         email: teacherFromCloud.email,
         displayName: teacherFromCloud.displayName,
         specialty: teacherFromCloud.specialty,
@@ -278,7 +222,13 @@ export const TeacherAuthModal: React.FC<TeacherAuthModalProps> = ({
       onClose();
     } catch (err: any) {
       console.warn('Teacher login error:', err);
-      setError('Error al iniciar sesión: ' + (err.message || 'Verifica tus credenciales'));
+      if (err?.code === 'auth/invalid-credential' || err?.code === 'auth/wrong-password') {
+        setError('Contraseña incorrecta. Por favor verifica tus credenciales.');
+      } else if (err?.code === 'auth/user-not-found') {
+        setError('Este correo no está registrado en Firebase. Contacta a la academia para recuperar tu cuenta.');
+      } else {
+        setError('No se pudo iniciar sesión o recuperar tu perfil. Comprueba tu conexión e inténtalo de nuevo.');
+      }
     } finally {
       setIsSubmitting(false);
     }

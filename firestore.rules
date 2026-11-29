@@ -1,36 +1,505 @@
 rules_version = '2';
+// Deny by default; only the explicitly scoped application data below is client-accessible.
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Student profiles
-    match /students/{userId} {
-      allow read, write: if true;
+    function signedIn() {
+      return request.auth != null;
     }
 
-    // Courses and public data
-    match /courses/{courseId} {
-      allow read, write: if true;
+    function validAccess(data) {
+      return data.get('active', false) == true &&
+        (!data.keys().hasAny(['expiresAt']) ||
+          (data.expiresAt is timestamp && data.expiresAt > request.time));
     }
 
-    // Academic live synchronization collections
-    match /tasks/{taskId} {
-      allow read, write: if true;
+    function validStudentString(data, field, maxLength) {
+      return !data.keys().hasAny([field]) ||
+        (data.get(field, null) is string && data[field].size() <= maxLength);
     }
-    match /submissions/{subId} {
-      allow read, write: if true;
+
+    function studentCourseAccessPath(studentUid, courseId) {
+      return /databases/$(database)/documents/students/$(studentUid)/course_access/$(courseId);
     }
-    match /justifications/{justId} {
-      allow read, write: if true;
+
+    function taskPath(taskId) {
+      return /databases/$(database)/documents/tasks/$(taskId);
     }
-    match /announcements/{annId} {
-      allow read, write: if true;
+
+    function validCourseId(courseId) {
+      return courseId is string && courseId.matches('^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$');
     }
+
+    match /students/{studentUid} {
+      allow get: if signedIn() && request.auth.uid == studentUid;
+      allow create: if signedIn() && request.auth.uid == studentUid &&
+        request.resource.data.keys().hasOnly([
+          'uid', 'email', 'role', 'displayName', 'avatarUrl', 'phone', 'documentId',
+          'address', 'birthDate', 'emergencyContact', 'emergencyPhone', 'emergencyRelation', 'updatedAt'
+        ]) &&
+        request.resource.data.uid == studentUid &&
+        request.resource.data.email == request.auth.token.email &&
+        request.resource.data.role == 'student' &&
+        request.resource.data.updatedAt == request.time &&
+        validStudentString(request.resource.data, 'displayName', 200) &&
+        validStudentString(request.resource.data, 'avatarUrl', 900000) &&
+        validStudentString(request.resource.data, 'phone', 50) &&
+        validStudentString(request.resource.data, 'documentId', 100) &&
+        validStudentString(request.resource.data, 'address', 500) &&
+        validStudentString(request.resource.data, 'birthDate', 40) &&
+        validStudentString(request.resource.data, 'emergencyContact', 200) &&
+        validStudentString(request.resource.data, 'emergencyPhone', 50) &&
+        validStudentString(request.resource.data, 'emergencyRelation', 100);
+      allow update: if signedIn() && request.auth.uid == studentUid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'displayName', 'avatarUrl', 'phone', 'documentId', 'address', 'birthDate',
+          'emergencyContact', 'emergencyPhone', 'emergencyRelation', 'updatedAt'
+        ]) &&
+        request.resource.data.updatedAt == request.time &&
+        validStudentString(request.resource.data, 'displayName', 200) &&
+        validStudentString(request.resource.data, 'avatarUrl', 900000) &&
+        validStudentString(request.resource.data, 'phone', 50) &&
+        validStudentString(request.resource.data, 'documentId', 100) &&
+        validStudentString(request.resource.data, 'address', 500) &&
+        validStudentString(request.resource.data, 'birthDate', 40) &&
+        validStudentString(request.resource.data, 'emergencyContact', 200) &&
+        validStudentString(request.resource.data, 'emergencyPhone', 50) &&
+        validStudentString(request.resource.data, 'emergencyRelation', 100);
+
+      match /course_access/{courseId} {
+        allow get: if signedIn() && request.auth.uid == studentUid && validCourseId(courseId);
+        allow list: if signedIn() && request.auth.uid == studentUid;
+        allow create: if signedIn() && request.auth.uid == studentUid &&
+          validCourseId(courseId) &&
+          request.auth.token.get('email', '') == 'puntacanaacademy.info@gmail.com' &&
+          request.resource.data.keys().hasOnly([
+            'active', 'source', 'updatedAt', 'updatedBy'
+          ]) &&
+          request.resource.data.active == true &&
+          request.resource.data.source == 'manual_test' &&
+          (!request.resource.data.keys().hasAny(['updatedBy']) ||
+            request.resource.data.updatedBy == request.auth.uid) &&
+          request.resource.data.updatedAt == request.time;
+      }
+
+      match /study_progress/{courseKey} {
+        function accessCourseId() {
+          return courseKey == 'ingles-bilingue-hoteleria' ? 'ingles-bilingue-caribe' :
+            (courseKey == 'full-stack-web-dev' ? 'programacion-web-fullstack' : courseKey);
+        }
+
+        function hasCourseAccess() {
+          return signedIn() && request.auth.uid == studentUid &&
+            exists(/databases/$(database)/documents/students/$(studentUid)/course_access/$(accessCourseId())) &&
+            validAccess(get(/databases/$(database)/documents/students/$(studentUid)/course_access/$(accessCourseId())).data);
+        }
+
+        allow get: if hasCourseAccess();
+        allow create, update: if hasCourseAccess() &&
+          request.resource.data.keys().hasOnly([
+            'courseKey', 'unlocked', 'completed', 'quizScores',
+            'practicesSubmitted', 'practicesText', 'updatedAt'
+          ]) &&
+          request.resource.data.courseKey == courseKey &&
+          request.resource.data.unlocked is list &&
+          request.resource.data.completed is list &&
+          request.resource.data.quizScores is map &&
+          request.resource.data.practicesSubmitted is map &&
+          request.resource.data.practicesText is map &&
+          request.resource.data.updatedAt == request.time;
+      }
+    }
+
+    match /teachers/{teacherDocumentId} {
+      function ownsTeacherProfile() {
+        return signedIn() && resource.data.get('uid', '') == request.auth.uid &&
+          resource.data.get('email', '') == request.auth.token.get('email', '');
+      }
+
+      function validTeacherProfile(data) {
+        return data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'specialty', 'bio', 'avatarUrl', 'phone',
+          'payoutMethod', 'paypalEmail', 'isVerified', 'role', 'activeCoursesCount',
+          'totalStudents', 'rating', 'updatedAt'
+        ]) &&
+        data.uid == request.auth.uid &&
+        data.email == request.auth.token.get('email', '') &&
+        data.role == 'teacher' &&
+        data.displayName is string && data.displayName.size() <= 200 &&
+        data.specialty is string && data.specialty.size() <= 200 &&
+        data.bio is string && data.bio.size() <= 5000 &&
+        data.phone is string && data.phone.size() <= 50 &&
+        data.payoutMethod in ['bank_transfer', 'paypal'] &&
+        data.isVerified is bool &&
+        data.activeCoursesCount is number && data.activeCoursesCount >= 0 &&
+        data.totalStudents is number && data.totalStudents >= 0 &&
+        data.rating is number && data.rating >= 0 && data.rating <= 5 &&
+        data.updatedAt == request.time &&
+        (!data.keys().hasAny(['avatarUrl']) ||
+          (data.avatarUrl is string && data.avatarUrl.size() <= 900000)) &&
+        (!data.keys().hasAny(['paypalEmail']) ||
+          (data.paypalEmail is string && data.paypalEmail.size() <= 320));
+      }
+
+      allow get: if ownsTeacherProfile();
+      allow create: if signedIn() && validTeacherProfile(request.resource.data) &&
+        request.resource.data.isVerified == false;
+      allow update: if (
+          ownsTeacherProfile() ||
+          (signedIn() && request.auth.token.get('email_verified', false) == true &&
+            resource.data.get('email', '') == request.auth.token.get('email', '') &&
+            resource.data.get('isVerified', false) == true)
+        ) &&
+        request.resource.data.uid == request.auth.uid &&
+        request.resource.data.email == resource.data.email &&
+        request.resource.data.role == resource.data.role &&
+        request.resource.data.isVerified == resource.data.isVerified &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'uid', 'displayName', 'specialty', 'bio', 'avatarUrl', 'phone', 'updatedAt'
+        ]) &&
+        request.resource.data.updatedAt == request.time &&
+        request.resource.data.displayName is string &&
+        request.resource.data.displayName.size() <= 200 &&
+        request.resource.data.specialty is string &&
+        request.resource.data.specialty.size() <= 200 &&
+        request.resource.data.bio is string &&
+        request.resource.data.bio.size() <= 5000 &&
+        request.resource.data.phone is string &&
+        request.resource.data.phone.size() <= 50 &&
+        (!request.resource.data.keys().hasAny(['avatarUrl']) ||
+          (request.resource.data.avatarUrl is string &&
+            request.resource.data.avatarUrl.size() <= 900000));
+    }
+
+    function assignmentPath(courseId) {
+      return /databases/$(database)/documents/course_owner_assignments/$(courseId);
+    }
+
+    function teacherCoursePath(courseId) {
+      return /databases/$(database)/documents/teacher_courses/$(courseId);
+    }
+
+    function publicCoursePath(courseId) {
+      return /databases/$(database)/documents/courses/$(courseId);
+    }
+
+    function assigned(courseId) {
+      return signedIn() && request.auth.token.get('email_verified', false) == true &&
+        exists(assignmentPath(courseId)) &&
+        get(assignmentPath(courseId)).data.ownerUid == request.auth.uid;
+    }
+
+    function ownsClassroom(courseId) {
+      return signedIn() &&
+        (!exists(publicCoursePath(courseId)) || get(publicCoursePath(courseId)).data.get('status', '') != 'deleted') &&
+        (!exists(assignmentPath(courseId)) || assigned(courseId)) &&
+        (!exists(publicCoursePath(courseId)) ||
+          get(publicCoursePath(courseId)).data.get('ownerUid', '') in ['', null, request.auth.uid]) &&
+        (!exists(teacherCoursePath(courseId)) ||
+          get(teacherCoursePath(courseId)).data.get('ownerUid', '') == request.auth.uid) &&
+        (assigned(courseId) ||
+          (exists(publicCoursePath(courseId)) && exists(teacherCoursePath(courseId)) &&
+            get(publicCoursePath(courseId)).data.get('ownerUid', '') == request.auth.uid &&
+            get(teacherCoursePath(courseId)).data.get('ownerUid', '') == request.auth.uid));
+    }
+
+    function enrolledInPublishedCourse(courseId) {
+      return signedIn() &&
+        validCourseId(courseId) &&
+        exists(publicCoursePath(courseId)) &&
+        get(publicCoursePath(courseId)).data.get('status', '') == 'published' &&
+        exists(studentCourseAccessPath(request.auth.uid, courseId)) &&
+        validAccess(get(studentCourseAccessPath(request.auth.uid, courseId)).data);
+    }
+
+    function ownsAcademicCourse(courseId) {
+      return signedIn() &&
+        request.auth.token.get('email_verified', false) == true &&
+        validCourseId(courseId) &&
+        exists(publicCoursePath(courseId)) &&
+        get(publicCoursePath(courseId)).data.get('status', '') == 'published' &&
+        ownsClassroom(courseId);
+    }
+
     match /classroom_sessions/{sessionId} {
-      allow read, write: if true;
+      function courseId() {
+        return sessionId.replace('^live_', '');
+      }
+
+      function validSessionId() {
+        return sessionId.matches('^live_[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$');
+      }
+
+      function validSessionData() {
+        let data = request.resource.data;
+        return data.courseId == courseId() && data.isLive is bool &&
+          data.courseTitle is string && data.courseTitle.size() <= 300 &&
+          data.topicTitle is string && data.topicTitle.size() <= 300 &&
+          data.teacherName is string && data.teacherName.size() <= 100 &&
+          data.get('startedAt', '') is string &&
+          (data.get('endedAt', null) == null || data.endedAt is string) &&
+          data.updatedAt == request.time;
+      }
+
+      function validChatAppend() {
+        let previous = resource.data.get('chatMessages', []);
+        let messages = request.resource.data.chatMessages;
+        let count = previous.size();
+        let message = messages[count];
+        return resource.data.get('isLive', false) == true &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['chatMessages', 'updatedAt']) &&
+          request.resource.data.updatedAt == request.time &&
+          previous is list && messages is list && messages.size() == count + 1 &&
+          (count == 0 || messages[0:count] == previous) &&
+          message is map &&
+          message.keys().hasOnly(['id', 'sender', 'senderUid', 'role', 'text', 'time']) &&
+          message.keys().hasAll(['id', 'sender', 'senderUid', 'role', 'text', 'time']) &&
+          message.senderUid == request.auth.uid &&
+          message.id is string && message.id.size() > 0 && message.id.size() <= 100 &&
+          message.sender is string && message.sender.size() > 0 && message.sender.size() <= 100 &&
+          message.text is string && message.text.size() > 0 && message.text.size() <= 2000 &&
+          message.time is string && message.time.size() <= 32 &&
+          ((message.role == 'student' && enrolledInPublishedCourse(courseId())) ||
+            (message.role == 'teacher' && ownsClassroom(courseId())));
+      }
+
+      allow get: if validSessionId() &&
+        (resource == null || resource.data.get('courseId', '') == courseId()) &&
+        (ownsClassroom(courseId()) || enrolledInPublishedCourse(courseId()));
+      allow create: if validSessionId() && ownsClassroom(courseId()) &&
+        request.resource.data.keys().hasOnly([
+          'courseId', 'courseTitle', 'topicTitle', 'teacherName', 'isLive',
+          'startedAt', 'endedAt', 'updatedAt'
+        ]) && validSessionData();
+      allow update: if validSessionId() && ownsClassroom(courseId()) &&
+        resource.data.get('courseId', '') == courseId() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'courseId', 'courseTitle', 'topicTitle', 'teacherName', 'isLive',
+          'startedAt', 'endedAt', 'updatedAt'
+        ]) && validSessionData();
+      allow update: if signedIn() && validSessionId() &&
+        resource.data.get('courseId', '') == courseId() && validChatAppend();
     }
 
-    // Default rule
-    match /{document=**} {
-      allow read, write: if true;
+    function reserved(courseId) {
+      return courseId in [
+        'ingles-bilingue-caribe',
+        'programacion-web-fullstack',
+        'turismo-hospitalidad-lujo',
+        'inteligencia-artificial-creativa',
+        'liderazgo-comercial-caribe',
+        'marketing-digital-turistico'
+      ];
+    }
+
+    function canCreateCourse(courseId) {
+      return assigned(courseId) ||
+        (!reserved(courseId) && !exists(assignmentPath(courseId)));
+    }
+
+    function ownsExistingCourse(courseId) {
+      return resource.data.get('ownerUid', '') == request.auth.uid ||
+        (resource.data.get('ownerUid', '') == '' && assigned(courseId));
+    }
+
+    function privateCourseMatches(courseId, status) {
+      return existsAfter(teacherCoursePath(courseId)) &&
+        getAfter(teacherCoursePath(courseId)).data.ownerUid == request.auth.uid &&
+        getAfter(teacherCoursePath(courseId)).data.course.id == courseId &&
+        getAfter(teacherCoursePath(courseId)).data.course.status == status;
+    }
+
+    function validPublicCourse(courseId) {
+      let data = request.resource.data;
+      return data.ownerUid == request.auth.uid &&
+        data.updatedAt == request.time &&
+        (
+          (data.status == 'deleted' &&
+            data.keys().hasOnly(['ownerUid', 'status', 'updatedAt']) &&
+            !existsAfter(teacherCoursePath(courseId))) ||
+          (data.status in ['draft', 'under_review'] &&
+            data.keys().hasOnly(['ownerUid', 'status', 'updatedAt']) &&
+            privateCourseMatches(courseId, data.status)) ||
+          (data.status == 'published' &&
+            privateCourseMatches(courseId, data.status) &&
+            data.id == courseId &&
+            data.title is string &&
+            data.description is string &&
+            data.title == getAfter(teacherCoursePath(courseId)).data.course.title &&
+            data.description == getAfter(teacherCoursePath(courseId)).data.course.description &&
+            data.priceIndividual is number &&
+            data.priceIndividual > 0 &&
+            data.priceIndividual == getAfter(teacherCoursePath(courseId)).data.course.price)
+        );
+    }
+
+    match /courses/{courseId} {
+      allow get: if resource == null ||
+        resource.data.get('status', '') == 'published' ||
+        (signedIn() && resource.data.get('ownerUid', '') == request.auth.uid);
+      allow list: if resource.data.get('status', '') == 'published';
+      allow create: if signedIn() && canCreateCourse(courseId) && validPublicCourse(courseId);
+      allow update: if signedIn() && ownsExistingCourse(courseId) && validPublicCourse(courseId);
+    }
+
+    match /teacher_courses/{courseId} {
+      allow get: if signedIn() && (resource == null || resource.data.ownerUid == request.auth.uid);
+      allow list: if signedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create, update: if signedIn() &&
+        (resource == null || resource.data.ownerUid == request.auth.uid) &&
+        request.resource.data.keys().hasOnly(['ownerUid', 'course', 'updatedAt']) &&
+        request.resource.data.ownerUid == request.auth.uid &&
+        request.resource.data.updatedAt == request.time &&
+        request.resource.data.course.id == courseId &&
+        request.resource.data.course.status in ['draft', 'under_review', 'published'] &&
+        getAfter(publicCoursePath(courseId)).data.ownerUid == request.auth.uid &&
+        getAfter(publicCoursePath(courseId)).data.status == request.resource.data.course.status;
+      allow delete: if signedIn() && resource.data.ownerUid == request.auth.uid &&
+        getAfter(publicCoursePath(courseId)).data.ownerUid == request.auth.uid &&
+        getAfter(publicCoursePath(courseId)).data.status == 'deleted';
+    }
+
+    match /tasks/{taskId} {
+      function validTask() {
+        let data = request.resource.data;
+        return data.id == taskId &&
+          validCourseId(data.courseId) &&
+          data.courseTitle is string && data.courseTitle.size() <= 300 &&
+          data.title is string && data.title.size() > 0 && data.title.size() <= 300 &&
+          data.description is string && data.description.size() <= 20000 &&
+          data.dueDate is string && data.dueDate.size() <= 100 &&
+          data.points is number && data.points >= 0 && data.points <= 10000 &&
+          data.teacherId == request.auth.uid &&
+          data.teacherName is string && data.teacherName.size() <= 200 &&
+          data.createdAt is string && data.createdAtIso is string &&
+          data.updatedAt == request.time &&
+          data.keys().hasOnly([
+            'id', 'courseId', 'courseTitle', 'title', 'description', 'dueDate',
+            'rubric', 'points', 'createdAt', 'createdAtIso', 'updatedAt',
+            'teacherId', 'teacherName'
+          ]) &&
+          (!data.keys().hasAny(['rubric']) ||
+            (data.rubric is string && data.rubric.size() <= 10000));
+      }
+
+      allow read: if (signedIn() && resource.data.courseId is string &&
+          ownsAcademicCourse(resource.data.courseId)) ||
+        (signedIn() && resource.data.courseId is string &&
+          enrolledInPublishedCourse(resource.data.courseId));
+      allow create: if signedIn() && validTask() &&
+        ownsAcademicCourse(request.resource.data.courseId);
+      allow update: if signedIn() && validTask() &&
+        resource.data.courseId == request.resource.data.courseId &&
+        ownsAcademicCourse(resource.data.courseId);
+    }
+
+    match /submissions/{submissionId} {
+      function validSubmissionCreate() {
+        let data = request.resource.data;
+        return data.id == submissionId &&
+          data.studentId == request.auth.uid &&
+          validCourseId(data.courseId) &&
+          data.studentName is string && data.studentName.size() <= 200 &&
+          data.courseTitle is string && data.courseTitle.size() <= 300 &&
+          data.topicId is string && data.topicId.size() <= 200 &&
+          data.topicTitle is string && data.topicTitle.size() <= 300 &&
+          data.submissionText is string && data.submissionText.size() <= 100000 &&
+          data.submittedAt is string && data.status == 'pending' &&
+          data.createdAtIso is string && data.updatedAt == request.time &&
+          data.keys().hasOnly([
+            'id', 'studentId', 'studentName', 'studentAvatar', 'courseId', 'courseTitle',
+            'topicId', 'topicTitle', 'submittedAt', 'status', 'submissionText',
+            'attachmentName', 'attachmentUrl', 'createdAtIso', 'updatedAt'
+          ]) &&
+          (!data.keys().hasAny(['studentAvatar']) ||
+            (data.studentAvatar is string && data.studentAvatar.size() <= 900000)) &&
+          (!data.keys().hasAny(['attachmentName']) ||
+            (data.attachmentName is string && data.attachmentName.size() <= 500)) &&
+          (!data.keys().hasAny(['attachmentUrl']) ||
+            (data.attachmentUrl is string && data.attachmentUrl.size() <= 2048));
+      }
+
+      function validSubmissionGrade() {
+        let data = request.resource.data;
+        return data.diff(resource.data).affectedKeys().hasOnly([
+            'grade', 'teacherFeedback', 'gradedAt', 'status', 'updatedAt'
+          ]) &&
+          data.updatedAt == request.time &&
+          data.grade is number && data.grade >= 0 && data.grade <= 100 &&
+          data.teacherFeedback is string && data.teacherFeedback.size() <= 10000 &&
+          data.gradedAt is string &&
+          data.status in ['graded', 'needs_revision'];
+      }
+
+      allow read: if signedIn() &&
+        (resource.data.studentId == request.auth.uid ||
+          (resource.data.courseId is string && ownsAcademicCourse(resource.data.courseId)));
+      allow create: if signedIn() && validSubmissionCreate() &&
+        enrolledInPublishedCourse(request.resource.data.courseId);
+      allow update: if signedIn() && validSubmissionGrade() &&
+        resource.data.courseId is string && ownsAcademicCourse(resource.data.courseId);
+    }
+
+    match /justifications/{justificationId} {
+      function validJustificationCreate() {
+        let data = request.resource.data;
+        return data.id == justificationId &&
+          data.studentId == request.auth.uid &&
+          validCourseId(data.courseId) &&
+          data.studentName is string && data.studentName.size() <= 200 &&
+          data.courseTitle is string && data.courseTitle.size() <= 300 &&
+          data.classDate is string && data.classDate.size() <= 100 &&
+          data.reason is string && data.reason.size() > 0 && data.reason.size() <= 10000 &&
+          data.submittedAt is string && data.status == 'pending' &&
+          data.createdAtIso is string && data.updatedAt == request.time &&
+          data.keys().hasOnly([
+            'id', 'studentId', 'studentName', 'courseId', 'courseTitle', 'classDate',
+            'reason', 'documentProofName', 'status', 'submittedAt', 'createdAtIso', 'updatedAt'
+          ]) &&
+          (!data.keys().hasAny(['documentProofName']) ||
+            (data.documentProofName is string && data.documentProofName.size() <= 500));
+      }
+
+      allow read: if signedIn() &&
+        (resource.data.studentId == request.auth.uid ||
+          (resource.data.courseId is string && ownsAcademicCourse(resource.data.courseId)));
+      allow create: if signedIn() && validJustificationCreate() &&
+        enrolledInPublishedCourse(request.resource.data.courseId);
+      allow update: if signedIn() &&
+        resource.data.courseId is string && ownsAcademicCourse(resource.data.courseId) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'teacherNotes', 'reviewedAt', 'updatedAt'
+        ]) &&
+        request.resource.data.updatedAt == request.time &&
+        request.resource.data.status in ['approved', 'rejected'] &&
+        request.resource.data.teacherNotes is string &&
+        request.resource.data.teacherNotes.size() <= 10000 &&
+        request.resource.data.reviewedAt is string;
+    }
+
+    match /announcements/{announcementId} {
+      function validAnnouncement() {
+        let data = request.resource.data;
+        return data.id == announcementId &&
+          validCourseId(data.courseId) &&
+          data.courseTitle is string && data.courseTitle.size() <= 300 &&
+          data.title is string && data.title.size() > 0 && data.title.size() <= 300 &&
+          data.content is string && data.content.size() > 0 && data.content.size() <= 20000 &&
+          data.createdAt is string && data.createdAtIso is string &&
+          data.updatedAt == request.time &&
+          data.priority in ['normal', 'urgent'] &&
+          data.viewsCount is number && data.viewsCount >= 0 &&
+          data.keys().hasOnly([
+            'id', 'courseId', 'courseTitle', 'title', 'content', 'createdAt',
+            'createdAtIso', 'updatedAt', 'priority', 'viewsCount'
+          ]);
+      }
+
+      allow read: if signedIn() &&
+        ((resource.data.courseId is string && ownsAcademicCourse(resource.data.courseId)) ||
+          (resource.data.courseId is string &&
+            enrolledInPublishedCourse(resource.data.courseId)));
+      allow create: if signedIn() && validAnnouncement() &&
+        ownsAcademicCourse(request.resource.data.courseId);
     }
   }
 }

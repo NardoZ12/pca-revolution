@@ -28,6 +28,25 @@ export interface Course {
   syllabus: SyllabusItem[];
   certification: string;
   priceMonthly: string;
+  priceIndividual?: number;
+  status?: 'published' | 'under_review' | 'draft' | 'deleted';
+  ownerUid?: string;
+}
+
+export function getCoursePriceDisplay(course: Course): { label: string; value: string } {
+  if (typeof course.priceIndividual === 'number' && Number.isFinite(course.priceIndividual) && course.priceIndividual > 0) {
+    return { label: 'Precio individual', value: `$${course.priceIndividual.toFixed(2)} USD` };
+  }
+  const price = course.priceMonthly?.trim();
+  return {
+    label: price && /\/m(?:es)?$/i.test(price) ? 'Cuota mensual anterior' : 'Precio anterior',
+    value: price ? `${price} USD` : 'Precio no disponible',
+  };
+}
+
+export function getPublicCourseFields(course: Course, status: TeacherCourse['status'], ownerUid: string) {
+  if (status !== 'published') return { ownerUid, status };
+  return { ...course, ownerUid, status };
 }
 
 export const OFFICIAL_COURSE_CATEGORIES = [
@@ -61,7 +80,7 @@ export const COURSES_LIST: Course[] = [
     instructorRole: 'Director Académico de Lenguas Extranjeras & Hospitalidad',
     instructorAvatar: '',
     level: 'Intermedio',
-    duration: '12 Semanas',
+    duration: '1 año',
     schedule: 'Lunes a Jueves - 6:30 PM a 8:30 PM (o Modalidad Flexible Online)',
     modality: '100% Virtual',
     students: 1420,
@@ -84,22 +103,22 @@ export const COURSES_LIST: Course[] = [
     syllabus: [
       {
         module: 'Módulo 1: Fundamentos de Pronunciación y Comunicación Diaria',
-        duration: '3 Semanas',
+        duration: 'Duración por definir',
         topics: ['Fonética y reducción de acento', 'Estructuras dinámicas de conversación', 'Escucha activa en entornos ruidosos de servicio'],
       },
       {
         module: 'Módulo 2: Inglés de Hospitalidad & Atención al Huésped Internacional',
-        duration: '3 Semanas',
+        duration: 'Duración por definir',
         topics: ['Check-in y concierge de ultra lujo', 'Manejo de quejas y situaciones imprevistas', 'Etiqueta gastronómica y tours guiados'],
       },
       {
         module: 'Módulo 3: Negocios, Finanzas y Contratos Turísticos',
-        duration: '3 Semanas',
+        duration: 'Duración por definir',
         topics: ['Presentaciones orales impactantes', 'Negociación con touroperadores', 'Métricas hoteleras (RevPAR, ADR, Occupancy)'],
       },
       {
         module: 'Módulo 4: Simulación Profesional y Examen de Certificación',
-        duration: '3 Semanas',
+        duration: 'Duración por definir',
         topics: ['Entrevistas simuladas con directores de cadenas hoteleras', 'Examen C1 oficial', 'Entrega de diploma y graduación'],
       },
     ],
@@ -116,7 +135,7 @@ export const COURSES_LIST: Course[] = [
     instructorRole: 'Staff Full-Stack & Arquitecto Cloud',
     instructorAvatar: '',
     level: 'Principiante',
-    duration: '14 Semanas',
+    duration: '6 meses',
     schedule: 'Lunes y Miércoles - 7:00 PM a 9:00 PM',
     modality: '100% Virtual',
     students: 2100,
@@ -139,22 +158,22 @@ export const COURSES_LIST: Course[] = [
     syllabus: [
       {
         module: 'Módulo 1: Fundamentos de la Web Moderna & Git',
-        duration: '3 Semanas',
+        duration: 'Duración por definir',
         topics: ['HTML5 semántico', 'Tailwind CSS avanzado & Glassmorphism', 'Control de versiones con Git & GitHub'],
       },
       {
         module: 'Módulo 2: JavaScript Moderno & TypeScript',
-        duration: '4 Semanas',
+        duration: 'Duración por definir',
         topics: ['ES6+, Asincronía, Promesas, Async/Await', 'Sistema de tipos en TypeScript', 'Manipulación eficiente del DOM'],
       },
       {
         module: 'Módulo 3: React & Arquitectura de Componentes',
-        duration: '4 Semanas',
+        duration: 'Duración por definir',
         topics: ['Hooks, estado global y ciclo de vida', 'Rendimiento y patrones de diseño', 'Consumo de APIs y renderizado interactivo'],
       },
       {
         module: 'Módulo 4: Backend, Bases de Datos & Proyecto Final',
-        duration: '3 Semanas',
+        duration: 'Duración por definir',
         topics: ['Node.js & Express APIs', 'Persistencia de datos', 'Publicación del proyecto final en producción'],
       },
     ],
@@ -171,7 +190,7 @@ export const COURSES_LIST: Course[] = [
     instructorRole: 'Gerente & Consultor en Hotelería del Caribe',
     instructorAvatar: '',
     level: 'Avanzado',
-    duration: '8 Semanas',
+    duration: '6 meses',
     schedule: 'Martes y Jueves - 6:30 PM a 8:30 PM',
     modality: '100% Virtual',
     students: 980,
@@ -194,22 +213,22 @@ export const COURSES_LIST: Course[] = [
     syllabus: [
       {
         module: 'Módulo 1: Anatomía de un Resort de Lujo en el Caribe',
-        duration: '2 Semanas',
+        duration: 'Duración por definir',
         topics: ['Estructura departamental y sinergias', 'El viaje del huésped de lujo (Guest Journey Mapping)', 'Liderazgo de equipos multiculturales'],
       },
       {
         module: 'Módulo 2: Revenue Management y Comercialización',
-        duration: '2 Semanas',
+        duration: 'Duración por definir',
         topics: ['Fijación dinámica de tarifas', 'Distribución digital (OTAs, GDS, venta directa)', 'Análisis de rentabilidad por metro cuadrado'],
       },
       {
         module: 'Módulo 3: Ecoturismo y Sostenibilidad Costera',
-        duration: '2 Semanas',
+        duration: 'Duración por definir',
         topics: ['Certificaciones Blue Flag y EarthCheck', 'Manejo de residuos y energía solar en complejos', 'Conservación de arrecifes y playas'],
       },
       {
         module: 'Módulo 4: Proyecto de Consultoría Hotelera',
-        duration: '2 Semanas',
+        duration: 'Duración por definir',
         topics: ['Desarrollo de un plan de operaciones para resort', 'Pitch ante directivos del sector', 'Certificación final'],
       },
     ],
@@ -226,7 +245,7 @@ export const COURSES_LIST: Course[] = [
     instructorRole: 'Catedrático de Inteligencia Artificial & Automatización',
     instructorAvatar: '',
     level: 'Intermedio',
-    duration: '6 Semanas',
+    duration: '3 meses',
     schedule: 'Sábados - 9:00 AM a 1:00 PM',
     modality: '100% Virtual',
     students: 1840,
@@ -249,22 +268,22 @@ export const COURSES_LIST: Course[] = [
     syllabus: [
       {
         module: 'Módulo 1: Fundamentos de Modelos de Frontera',
-        duration: '1.5 Semanas',
+        duration: 'Duración por definir',
         topics: ['Arquitectura de LLMs y modelos multimodales', 'Prompting estructurado', 'Limitaciones, sesgos y privacidad de datos'],
       },
       {
         module: 'Módulo 2: Generación Multimedia y Creativa',
-        duration: '1.5 Semanas',
+        duration: 'Duración por definir',
         topics: ['Síntesis de imágenes hiperrealistas', 'Video generativo y avatares para e-learning', 'Campañas publicitarias automatizadas'],
       },
       {
         module: 'Módulo 3: Agentes Autónomos y Automatización No-Code / Low-Code',
-        duration: '1.5 Semanas',
+        duration: 'Duración por definir',
         topics: ['Creación de agentes para atención 24/7', 'Integración con WhatsApp Business y CRMs', 'Análisis de datos en tiempo real'],
       },
       {
         module: 'Módulo 4: Implementación Empresarial & Certificación',
-        duration: '1.5 Semanas',
+        duration: 'Duración por definir',
         topics: ['Retorno de inversión (ROI) de la IA', 'Defensa de proyecto ante panel evaluador', 'Certificación AI Master Class'],
       },
     ],
@@ -281,7 +300,7 @@ export const COURSES_LIST: Course[] = [
     instructorRole: 'Docente de Alta Dirección & Comercio Internacional',
     instructorAvatar: '',
     level: 'Avanzado',
-    duration: '10 Semanas',
+    duration: '3 meses',
     schedule: 'Viernes - 7:00 PM a 9:30 PM',
     modality: '100% Virtual',
     students: 820,
@@ -304,22 +323,22 @@ export const COURSES_LIST: Course[] = [
     syllabus: [
       {
         module: 'Módulo 1: Pensamiento Estratégico y Gobierno Corporativo',
-        duration: '2.5 Semanas',
+        duration: 'Duración por definir',
         topics: ['Toma de decisiones bajo incertidumbre', 'Métricas de desempeño ejecutivo', 'Cultura de alta responsabilidad'],
       },
       {
         module: 'Módulo 2: Finanzas para la Dirección y Leyes de Inversión',
-        duration: '2.5 Semanas',
+        duration: 'Duración por definir',
         topics: ['Estructuración de fideicomisos y Ley Confotur', 'Modelos financieros de rentabilidad', 'Estrategias fiscales legales'],
       },
       {
         module: 'Módulo 3: Negociación Internacional y Comunicación de Impacto',
-        duration: '2.5 Semanas',
+        duration: 'Duración por definir',
         topics: ['Técnicas de Harvard aplicadas a negocios caribeños', 'Presentaciones ejecutivas ante inversionistas', 'Storytelling financiero'],
       },
       {
         module: 'Módulo 4: Capstone de Liderazgo y Plan de Expansión',
-        duration: '2.5 Semanas',
+        duration: 'Duración por definir',
         topics: ['Presentación final de plan de negocios', 'Panel con ejecutivos invitados', 'Graduación ejecutiva'],
       },
     ],
@@ -336,7 +355,7 @@ export const COURSES_LIST: Course[] = [
     instructorRole: 'Especialista en Marketing Digital & Crecimiento Turístico',
     instructorAvatar: '',
     level: 'Principiante',
-    duration: '8 Semanas',
+    duration: '3 meses',
     schedule: 'Martes y Jueves - 7:00 PM a 9:00 PM',
     modality: '100% Virtual',
     students: 1250,
@@ -359,22 +378,22 @@ export const COURSES_LIST: Course[] = [
     syllabus: [
       {
         module: 'Módulo 1: Identidad de Marca y Estrategia de Contenidos',
-        duration: '2 Semanas',
+        duration: 'Duración por definir',
         topics: ['Posicionamiento de marca en el Caribe', 'Narrativas que enamoran a viajeros', 'Calendario editorial inteligente'],
       },
       {
         module: 'Módulo 2: Publicidad Pagada en Meta Ads & Google',
-        duration: '2 Semanas',
+        duration: 'Duración por definir',
         topics: ['Pixel de Meta y tracking de conversiones', 'Campañas de búsqueda en Google para reservas', 'Retargeting para carritos abandonados'],
       },
       {
         module: 'Módulo 3: Video Marketing en TikTok e Instagram Reels',
-        duration: '2 Semanas',
+        duration: 'Duración por definir',
         topics: ['Guiones con ganchos magnéticos', 'Edición ágil de video turístico', 'Trabajo profesional con influencers'],
       },
       {
         module: 'Módulo 4: Medición, Optimización y Proyecto Final',
-        duration: '2 Semanas',
+        duration: 'Duración por definir',
         topics: ['Dashboards en Google Looker Studio', 'Auditoría de campañas activas', 'Entrega de certificado oficial'],
       },
     ],
@@ -383,47 +402,92 @@ export const COURSES_LIST: Course[] = [
   },
 ];
 
-import { db } from '../lib/firebase.ts';
+import { auth, db } from '../lib/firebase.ts';
+import { useSyncExternalStore } from 'react';
+import type { TeacherCourse } from '../types/instructor.ts';
 import { 
   collection, 
   doc, 
-  setDoc, 
-  deleteDoc, 
   onSnapshot, 
-  serverTimestamp 
+  serverTimestamp,
+  query,
+  where,
+  runTransaction
 } from 'firebase/firestore';
 
 // In-memory runtime courses cache synced with Firestore
 let inMemoryCourses: Course[] = [...COURSES_LIST];
-const inMemoryDeletedIds: Set<string> = new Set();
 let isFirestoreListening = false;
+let catalogSnapshot: { courses: Course[]; error: string | null } = {
+  courses: inMemoryCourses,
+  error: null,
+};
+const catalogSubscribers = new Set<() => void>();
+
+function updateCatalog(courses: Course[], error: string | null) {
+  inMemoryCourses = courses;
+  catalogSnapshot = { courses, error };
+  catalogSubscribers.forEach(listener => listener());
+}
+
+function subscribeToCatalog(listener: () => void): () => void {
+  catalogSubscribers.add(listener);
+  initCoursesFirestoreSync();
+  return () => catalogSubscribers.delete(listener);
+}
+
+export function useCourseCatalog() {
+  return useSyncExternalStore(subscribeToCatalog, () => catalogSnapshot, () => catalogSnapshot);
+}
 
 function initCoursesFirestoreSync() {
   if (isFirestoreListening || typeof window === 'undefined') return;
   isFirestoreListening = true;
 
   try {
-    const colRef = collection(db, 'courses');
+    const colRef = query(collection(db, 'courses'), where('status', '==', 'published'));
     onSnapshot(colRef, (snapshot) => {
-      if (!snapshot.empty) {
-        const cloudCourses: Course[] = [];
-        snapshot.forEach(docSnap => {
-          cloudCourses.push({ id: docSnap.id, ...docSnap.data() } as Course);
-        });
+      const cloudCourses: Course[] = [];
+      snapshot.forEach(docSnap => {
+        const data = docSnap.data();
+        cloudCourses.push({
+          ...data,
+          id: docSnap.id,
+          highlights: Array.isArray(data.highlights) ? data.highlights : [],
+          whatYouWillLearn: Array.isArray(data.whatYouWillLearn) ? data.whatYouWillLearn : [],
+          syllabus: Array.isArray(data.syllabus) ? data.syllabus : [],
+        } as Course);
+      });
 
-        const cloudMap = new Map(cloudCourses.map(c => [c.id, c]));
-        let merged = COURSES_LIST.filter(c => !inMemoryDeletedIds.has(c.id));
-        merged = merged.map(base => cloudMap.get(base.id) || base);
+      const cloudMap = new Map(cloudCourses.map(c => [c.id, c]));
+      let merged = [...COURSES_LIST];
+      merged = merged.map(base => {
+        const cloud = cloudMap.get(base.id);
+        if (!cloud) return base;
+        return {
+          ...base,
+          ...cloud,
+          description: cloud.description && cloud.description !== 'Curso publicado en Punta Cana Academy.'
+            ? cloud.description
+            : base.description,
+          highlights: cloud.highlights?.length ? cloud.highlights : base.highlights,
+          whatYouWillLearn: cloud.whatYouWillLearn?.length ? cloud.whatYouWillLearn : base.whatYouWillLearn,
+          syllabus: cloud.syllabus?.length ? cloud.syllabus : base.syllabus,
+        };
+      });
 
-        const baseIds = new Set(merged.map(c => c.id));
-        const newCloudOnes = cloudCourses.filter(c => !baseIds.has(c.id) && !inMemoryDeletedIds.has(c.id));
-        inMemoryCourses = [...merged, ...newCloudOnes];
-      }
+      const baseIds = new Set(merged.map(c => c.id));
+      const newCloudOnes = cloudCourses.filter(c => !baseIds.has(c.id));
+      updateCatalog([...merged, ...newCloudOnes].filter(c =>
+        (!c.status || c.status === 'published') && c.badge !== 'Borrador'
+      ), null);
     }, (err) => {
       console.warn('Firestore courses sync warning:', err.message);
+      updateCatalog(inMemoryCourses, 'No se pudo actualizar el catálogo. Comprueba tu conexión.');
     });
   } catch (err) {
     console.warn('Failed to bind Firestore courses listener:', err);
+    updateCatalog(inMemoryCourses, 'No se pudo actualizar el catálogo. Comprueba tu conexión.');
   }
 }
 
@@ -432,76 +496,75 @@ function initCoursesFirestoreSync() {
  */
 export function getAllCourses(): Course[] {
   initCoursesFirestoreSync();
-  return inMemoryCourses.filter(c => !inMemoryDeletedIds.has(c.id));
+  return inMemoryCourses;
 }
 
-/**
- * Saves a new course published by an instructor so students can view and enroll immediately
- */
-export function saveNewPublishedCourse(course: Course): void {
-  initCoursesFirestoreSync();
-  inMemoryDeletedIds.delete(course.id);
-  const exists = inMemoryCourses.some(c => c.id === course.id);
-  if (exists) {
-    inMemoryCourses = inMemoryCourses.map(c => c.id === course.id ? course : c);
-  } else {
-    inMemoryCourses = [course, ...inMemoryCourses];
-  }
-
-  // Persist directly to Firestore
-  try {
-    setDoc(doc(db, 'courses', course.id), {
-      ...course,
-      updatedAt: serverTimestamp()
-    }, { merge: true }).catch(e => console.warn('Firestore course write error:', e));
-  } catch (err) {
-    console.warn('Failed to write course to Firestore:', err);
-  }
-
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent('pca_courses_updated', { detail: { courseId: course.id } }));
-  }
+export function subscribeToTeacherCourses(
+  ownerUid: string,
+  onCourses: (courses: TeacherCourse[]) => void,
+  onError: (error: Error) => void,
+): () => void {
+  const owned = query(collection(db, 'teacher_courses'), where('ownerUid', '==', ownerUid));
+  return onSnapshot(owned, snapshot => {
+    onCourses(snapshot.docs.map(item => item.data().course as TeacherCourse));
+  }, onError);
 }
 
-/**
- * Removes a course from the public marketplace and teacher dashboard
- */
-export function deletePublishedCourse(courseId: string): void {
-  initCoursesFirestoreSync();
-  inMemoryDeletedIds.add(courseId);
-  inMemoryCourses = inMemoryCourses.filter(c => c.id !== courseId);
-
-  // Remove directly from Firestore
-  try {
-    deleteDoc(doc(db, 'courses', courseId)).catch(e => console.warn('Firestore course delete error:', e));
-  } catch (err) {
-    console.warn('Failed to delete course from Firestore:', err);
+export async function saveTeacherCourse(
+  course: Course,
+  teacherCourse: TeacherCourse,
+  ownerUid: string,
+  mayClaimOfficialCourse: boolean,
+): Promise<void> {
+  if (import.meta.env.VITE_ENABLE_COURSE_WRITES !== 'true') {
+    throw new Error('La publicación de cursos está suspendida hasta asegurar Firestore.');
   }
-
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent('pca_courses_updated', { detail: { courseId, action: 'deleted' } }));
+  if (!auth.currentUser || auth.currentUser.uid !== ownerUid) {
+    throw new Error('La sesión docente no coincide con el propietario del curso.');
   }
+  const isOfficial = COURSES_LIST.some(item => item.id === course.id);
+  const publicRef = doc(db, 'courses', course.id);
+  const teacherRef = doc(db, 'teacher_courses', course.id);
+  await runTransaction(db, async transaction => {
+    const existing = await transaction.get(publicRef);
+    const storedTeacherCourse = await transaction.get(teacherRef);
+    const storedOwner = existing.exists() ? existing.data().ownerUid : undefined;
+    const teacherOwner = storedTeacherCourse.exists() ? storedTeacherCourse.data().ownerUid : undefined;
+    if ((storedOwner && storedOwner !== ownerUid) || (teacherOwner && teacherOwner !== ownerUid)) {
+      throw new Error('El curso pertenece a otro docente.');
+    }
+    if (!storedOwner && (isOfficial || existing.exists()) && !(isOfficial && mayClaimOfficialCourse)) {
+      throw new Error('El curso anterior necesita una asignación de propietario antes de editarse.');
+    }
+    transaction.set(publicRef, {
+      ...getPublicCourseFields(course, teacherCourse.status, ownerUid),
+      updatedAt: serverTimestamp(),
+    });
+    transaction.set(teacherRef, { ownerUid, course: teacherCourse, updatedAt: serverTimestamp() });
+  });
 }
-
-/**
- * Duplicates a course in the teacher catalog and marketplace
- */
-export function duplicatePublishedCourse(courseId: string): Course | null {
-  const all = getAllCourses();
-  const source = all.find(c => c.id === courseId);
-  if (!source) return null;
-
-  const duplicatedCourse: Course = {
-    ...source,
-    id: `course_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-    slug: `${source.slug}-copia-${Date.now()}`,
-    title: `${source.title} (Copia)`,
-    students: 0,
-    rating: 5.0,
-    modality: '100% Virtual'
-  };
-
-  saveNewPublishedCourse(duplicatedCourse);
-  return duplicatedCourse;
+export async function removeTeacherCourse(courseId: string, ownerUid: string, mayClaimOfficialCourse: boolean): Promise<void> {
+  if (import.meta.env.VITE_ENABLE_COURSE_WRITES !== 'true') {
+    throw new Error('La eliminación de cursos está suspendida hasta asegurar Firestore.');
+  }
+  if (!auth.currentUser || auth.currentUser.uid !== ownerUid) {
+    throw new Error('La sesión docente no coincide con el propietario del curso.');
+  }
+  const isOfficial = COURSES_LIST.some(item => item.id === courseId);
+  const publicRef = doc(db, 'courses', courseId);
+  const teacherRef = doc(db, 'teacher_courses', courseId);
+  await runTransaction(db, async transaction => {
+    const existing = await transaction.get(publicRef);
+    const storedTeacherCourse = await transaction.get(teacherRef);
+    const storedOwner = existing.exists() ? existing.data().ownerUid : undefined;
+    const teacherOwner = storedTeacherCourse.exists() ? storedTeacherCourse.data().ownerUid : undefined;
+    if ((storedOwner && storedOwner !== ownerUid) || (teacherOwner && teacherOwner !== ownerUid)) {
+      throw new Error('El curso pertenece a otro docente.');
+    }
+    if (!storedOwner && !(isOfficial && mayClaimOfficialCourse)) {
+      throw new Error('El curso anterior necesita una asignación de propietario antes de eliminarse.');
+    }
+    transaction.set(publicRef, { ownerUid, status: 'deleted', updatedAt: serverTimestamp() });
+    transaction.delete(teacherRef);
+  });
 }
-

@@ -163,6 +163,30 @@ export const PricingView: React.FC<PricingViewProps> = ({
             <p className="text-slate-300 text-xs sm:text-sm md:text-base leading-relaxed">
               Elige el plan ideal para tu crecimiento profesional. Inicia con nuestro plan gratuito de 12 días sin necesidad de tarjeta de crédito obligatoria.
             </p>
+            <p className="mt-3 text-xs text-amber-300" role="status">
+              Los pagos, las inscripciones y las activaciones están temporalmente suspendidos.
+            </p>
+          </div>
+
+          <div className="max-w-6xl mx-auto mt-8 rounded-3xl liquid-glass-deep border border-cyan-500/30 p-6 sm:p-7 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-5">
+            <div>
+              <h3 className="text-lg font-bold text-white">¿Prefieres un solo curso?</h3>
+              <p className="mt-1 text-sm text-slate-300">
+                Explora los cursos individuales como alternativa a una membresía. El pago mensual aún no está disponible.
+              </p>
+            </div>
+            {onSelectCourse && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onSelectCourse();
+                }}
+                className="shrink-0 rounded-full border border-cyan-500/40 px-6 py-3 text-xs font-bold text-cyan-300 hover:bg-cyan-500/10 transition-colors cursor-pointer"
+              >
+                Ver cursos individuales
+              </button>
+            )}
           </div>
 
           {/* Pricing Cards Grid (Requirement 3: pt-6 and overflow-visible ensures badges are NEVER cut off!) */}

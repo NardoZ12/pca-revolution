@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Course } from '../data/coursesData.ts';
+import { Course, getCoursePriceDisplay } from '../data/coursesData.ts';
 import { Logo } from './Logo.tsx';
 import { Footer } from './Footer.tsx';
 import { 
@@ -238,20 +238,21 @@ export const CourseDetailPage: React.FC<CourseDetailPageProps> = ({
               {/* Price & Gold Button: Gratis con Pro Caribe */}
               <div className="bg-slate-900/80 rounded-2xl p-4 border border-cyan-500/20 mb-4">
                 <div className="flex items-center justify-between mb-2">
-                  <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Precio Individual del Curso</span>
-                  <span className="text-xl font-black text-cyan-300">$79.99 USD</span>
+                  <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">{getCoursePriceDisplay(course).label}</span>
+                  <span className="text-xl font-black text-cyan-300">{getCoursePriceDisplay(course).value}</span>
                 </div>
                 
                 {/* Gold Premium Button: Gratis con Pro Caribe */}
                 <button
                   onClick={onOpenPricing}
                   className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-amber-300 via-yellow-400 to-amber-500 hover:from-amber-400 hover:to-amber-600 text-slate-950 font-black text-xs uppercase tracking-wider shadow-lg shadow-amber-500/20 hover:shadow-amber-500/35 transition-all flex items-center justify-center gap-2 cursor-pointer border border-amber-200"
-                  title="Totalmente gratis con tu membresía activa del Plan Pro Caribe"
+                  title="Consultar la membresía Pro Caribe"
                 >
                   <Sparkles className="w-4 h-4 text-slate-950 fill-slate-950" />
-                  <span>Gratis con Pro Caribe</span>
+                  <span>Consultar Pro Caribe</span>
                 </button>
               </div>
+              <p className="mb-3 text-xs text-amber-300">Las compras, inscripciones y activaciones de membresía están temporalmente suspendidas.</p>
 
               {/* Title: 'Inicia tu Prueba Hoy Mismo' (Req 4) */}
               <div className="text-xl sm:text-2xl font-black text-white mb-2">

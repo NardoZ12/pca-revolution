@@ -1,4 +1,5 @@
 import { Room } from 'livekit-client';
+import { auth } from './firebase.ts';
 
 export interface LiveKitSession {
   room: Room;
@@ -7,14 +8,15 @@ export interface LiveKitSession {
 }
 
 export async function createLiveKitSession(params: {
-  roomName: string;
-  participantName: string;
-  participantIdentity: string;
+  courseId: string;
   role: 'teacher' | 'student';
 }): Promise<LiveKitSession> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Inicia sesión para entrar al aula.');
+  const idToken = await user.getIdToken();
   const response = await fetch('/api/livekit/token', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
     body: JSON.stringify(params),
   });
 

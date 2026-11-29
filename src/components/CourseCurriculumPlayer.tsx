@@ -33,7 +33,15 @@ import {
   Layers,
   ArrowRight
 } from 'lucide-react';
-import { StudentProfile } from '../lib/firebase.ts';
+import { auth, db, StudentProfile } from '../lib/firebase.ts';
+import { useCourseCatalog } from '../data/coursesData.ts';
+import { getEnrolledCurricula } from '../lib/curriculumEnrollment.ts';
+import { LoadingScreen } from './LoadingScreen.tsx';
+import { assertStudyProgressConfiguration, emptyStudyProgress, parseStudyProgress, saveStudyProgress, type StudyProgress, type StudyProgressChange } from '../lib/studyProgress.ts';
+import { isFeatureEnabled } from '../lib/featureFlags.ts';
+
+const studyProgressSyncEnabled = isFeatureEnabled(import.meta.env.VITE_ENABLE_STUDY_PROGRESS_SYNC);
+const verifiedEnrollmentsEnabled = isFeatureEnabled(import.meta.env.VITE_ENABLE_VERIFIED_ENROLLMENTS);
 
 export interface SlideItem {
   slideNumber: number;
@@ -211,7 +219,7 @@ export const CURRICULA_DATABASE: Record<string, CourseCurriculumData> = {
                     'Practice phonetics for numbers, dates, and spelling guest names.',
                     'Review the resort map to guide guests on their first arrival walk.'
                   ],
-                  visualBoxText: 'Nota: Debes aprobar el quiz y entregar la práctica para desbloquear el Tema 1.2.'
+                  visualBoxText: 'Nota: Debes aprobar el quiz y guardar la práctica para desbloquear el Tema 1.2.'
                 }
               ]
             },
@@ -294,7 +302,7 @@ export const CURRICULA_DATABASE: Record<string, CourseCurriculumData> = {
                 'Ofrecimiento de solución práctica antes de enviarlo a su habitación.',
                 'Gramática y vocabulario hotelero adecuado sin errores de concordancia.'
               ],
-              sampleSolutionPrompt: 'Escribe tu respuesta en el editor inferior para entregar la tarea obligatoria y poder desbloquear el tema siguiente.'
+              sampleSolutionPrompt: 'Escribe y guarda tu respuesta en el editor inferior para desbloquear el tema siguiente.'
             }
           },
           {
@@ -707,26 +715,35 @@ interface CourseCurriculumPlayerProps {
 
 export const CourseCurriculumPlayer: React.FC<CourseCurriculumPlayerProps> = ({
   courseId: initialCourseId,
-  courseTitle: initialCourseTitle,
   student,
   onBackToDashboard,
   onEnterLiveClassroom,
   onProgressUpdated
 }) => {
-  // 1. REQUIREMENT 1: Choose course before addressing curriculum
-  const [selectedCourseKey, setSelectedCourseKey] = useState<string | null>(initialCourseId || null);
-  const [showCourseSelectorModal, setShowCourseSelectorModal] = useState<boolean>(!initialCourseId);
+  const { courses: catalogCourses } = useCourseCatalog();
+  const enrolledCurricula = getEnrolledCurricula(student.enrolledCourses || [], catalogCourses, CURRICULA_DATABASE);
+  const initialCurriculum = enrolledCurricula.find(course =>
+    course.id === initialCourseId || course.curriculumKey === initialCourseId
+  );
+  const [selectedCourseKey, setSelectedCourseKey] = useState<string | null>(initialCurriculum?.curriculumKey || null);
+  const [showCourseSelectorModal, setShowCourseSelectorModal] = useState<boolean>(!initialCurriculum?.curriculumKey);
+  const [loadedCourseKey, setLoadedCourseKey] = useState<string | null>(null);
+  const [progressLoadError, setProgressLoadError] = useState(false);
+  const [progressLoadRevision, setProgressLoadRevision] = useState(0);
+  const [isSavingProgress, setIsSavingProgress] = useState(false);
+  const progressSavePending = useRef(false);
 
-  // Active curriculum data
-  const activeCourseKey = selectedCourseKey || 'ingles-bilingue-hoteleria';
-  const curriculum: CourseCurriculumData = 
-    CURRICULA_DATABASE[activeCourseKey] || 
-    CURRICULA_DATABASE['ingles-bilingue-hoteleria'];
+  const selectedCurriculum = selectedCourseKey && enrolledCurricula.some(course => course.curriculumKey === selectedCourseKey)
+    ? CURRICULA_DATABASE[selectedCourseKey]
+    : undefined;
+  const curriculum = selectedCurriculum || CURRICULA_DATABASE['ingles-bilingue-hoteleria'];
 
   // Persistent storage key per student & course
   const storageProgressKey = `pca_curriculum_progress_${student.uid || 'demo'}_${curriculum.courseId}`;
   const storageSubmissionsKey = `pca_curriculum_submissions_${student.uid || 'demo'}_${curriculum.courseId}`;
   const storageCustomSlidesKey = `pca_uploaded_slides_${student.uid || 'demo'}_${curriculum.courseId}`;
+  const currentProgressKey = useRef(storageProgressKey);
+  currentProgressKey.current = storageProgressKey;
 
   // Unlocked & completed topics
   const [unlockedTopics, setUnlockedTopics] = useState<string[]>(() => {
@@ -851,41 +868,64 @@ export const CourseCurriculumPlayer: React.FC<CourseCurriculumPlayerProps> = ({
 
   // Reload progress & submissions when active course changes
   useEffect(() => {
-    try {
-      const savedProgress = localStorage.getItem(storageProgressKey);
-      if (savedProgress) {
-        const parsed = JSON.parse(savedProgress);
-        if (parsed.unlocked) setUnlockedTopics(parsed.unlocked);
-        if (parsed.completed) setCompletedTopics(parsed.completed);
-      } else {
-        setUnlockedTopics([curriculum.units[0]?.topics[0]?.id || 't1_1']);
-        setCompletedTopics([]);
-      }
-
-      const savedSubmissions = localStorage.getItem(storageSubmissionsKey);
-      if (savedSubmissions) {
-        const parsed = JSON.parse(savedSubmissions);
-        if (parsed.quizScores) setTopicQuizScores(parsed.quizScores);
-        if (parsed.practicesSubmitted) setTopicPracticesSubmitted(parsed.practicesSubmitted);
-        if (parsed.practicesText) setTopicPracticesText(parsed.practicesText);
-      }
-
-      const savedSlides = localStorage.getItem(storageCustomSlidesKey);
-      if (savedSlides) {
-        setUploadedSlidesByTopic(JSON.parse(savedSlides));
-      }
-
-      setSelectedUnitId(curriculum.units[0]?.id || 'u1');
-      setSelectedTopicId(curriculum.units[0]?.topics[0]?.id || 't1_1');
-      setCurrentSlideIndex(0);
-      setActiveSlideDeckType('official');
-    } catch {
-      // ignore
+    if (!selectedCurriculum || !selectedCourseKey) {
+      setLoadedCourseKey(null);
+      return;
     }
-  }, [selectedCourseKey, curriculum, storageProgressKey, storageSubmissionsKey, storageCustomSlidesKey]);
+    let cancelled = false;
+    setLoadedCourseKey(null);
+    setProgressLoadError(false);
+    const loadProgress = async () => {
+      try {
+        assertStudyProgressConfiguration(studyProgressSyncEnabled, verifiedEnrollmentsEnabled);
+        const firstTopicId = curriculum.units[0]?.topics[0]?.id || 't1_1';
+        const defaults = emptyStudyProgress(firstTopicId);
+        const savedProgress = localStorage.getItem(storageProgressKey);
+        const savedSubmissions = localStorage.getItem(storageSubmissionsKey);
+        const localProgress = savedProgress ? JSON.parse(savedProgress) : {};
+        const localSubmissions = savedSubmissions ? JSON.parse(savedSubmissions) : {};
+        const local = parseStudyProgress({
+          unlocked: localProgress.unlocked ?? defaults.unlocked,
+          completed: localProgress.completed ?? defaults.completed,
+          quizScores: localSubmissions.quizScores ?? defaults.quizScores,
+          practicesSubmitted: localSubmissions.practicesSubmitted ?? defaults.practicesSubmitted,
+          practicesText: localSubmissions.practicesText ?? defaults.practicesText,
+        });
+        const savedSlides = localStorage.getItem(storageCustomSlidesKey);
+        const slides = savedSlides ? JSON.parse(savedSlides) : {};
+        let progress = local;
+        if (studyProgressSyncEnabled) {
+          if (!auth.currentUser || auth.currentUser.uid !== student.uid) {
+            throw new Error('La sesión no coincide con el estudiante.');
+          }
+          progress = await saveStudyProgress(db, student.uid, curriculum.courseId, local);
+        }
+        if (cancelled) return;
+        setUnlockedTopics(progress.unlocked);
+        setCompletedTopics(progress.completed);
+        setTopicQuizScores(progress.quizScores);
+        setTopicPracticesSubmitted(progress.practicesSubmitted);
+        setTopicPracticesText(progress.practicesText);
+        setUploadedSlidesByTopic(slides);
+        setSelectedUnitId(curriculum.units[0]?.id || 'u1');
+        setSelectedTopicId(firstTopicId);
+        setCurrentSlideIndex(0);
+        setActiveSlideDeckType('official');
+        setLoadedCourseKey(storageProgressKey);
+      } catch (error) {
+        if (cancelled) return;
+        console.warn('No se pudo cargar el progreso del curso:', error);
+        setLoadedCourseKey(null);
+        setProgressLoadError(true);
+      }
+    };
+    void loadProgress();
+    return () => { cancelled = true; };
+  }, [selectedCourseKey, selectedCurriculum, curriculum, student.uid, storageProgressKey, storageSubmissionsKey, storageCustomSlidesKey, progressLoadRevision]);
 
   // Save progress to localStorage
   useEffect(() => {
+    if (!selectedCurriculum || loadedCourseKey !== storageProgressKey) return;
     try {
       localStorage.setItem(
         storageProgressKey,
@@ -895,13 +935,15 @@ export const CourseCurriculumPlayer: React.FC<CourseCurriculumPlayerProps> = ({
           lastUpdated: new Date().toISOString()
         })
       );
-    } catch {
-      // ignore
+    } catch (error) {
+      console.warn('No se pudo guardar el progreso local del curso:', error);
+      setToastMessage('No se pudo guardar el progreso local de este curso.');
     }
-  }, [unlockedTopics, completedTopics, storageProgressKey]);
+  }, [unlockedTopics, completedTopics, storageProgressKey, selectedCurriculum, selectedCourseKey, loadedCourseKey]);
 
   // Save submissions (quizzes + practices) to localStorage
   useEffect(() => {
+    if (!selectedCurriculum || loadedCourseKey !== storageProgressKey) return;
     try {
       localStorage.setItem(
         storageSubmissionsKey,
@@ -912,19 +954,22 @@ export const CourseCurriculumPlayer: React.FC<CourseCurriculumPlayerProps> = ({
           lastUpdated: new Date().toISOString()
         })
       );
-    } catch {
-      // ignore
+    } catch (error) {
+      console.warn('No se pudieron guardar las entregas locales:', error);
+      setToastMessage('No se pudieron guardar las entregas locales de este curso.');
     }
-  }, [topicQuizScores, topicPracticesSubmitted, topicPracticesText, storageSubmissionsKey]);
+  }, [topicQuizScores, topicPracticesSubmitted, topicPracticesText, storageSubmissionsKey, selectedCurriculum, selectedCourseKey, loadedCourseKey]);
 
   // Save custom slides to localStorage
   useEffect(() => {
+    if (!selectedCurriculum || loadedCourseKey !== storageProgressKey) return;
     try {
       localStorage.setItem(storageCustomSlidesKey, JSON.stringify(uploadedSlidesByTopic));
-    } catch {
-      // ignore
+    } catch (error) {
+      console.warn('No se pudieron guardar las diapositivas locales:', error);
+      setToastMessage('No se pudieron guardar las diapositivas locales de este curso.');
     }
-  }, [uploadedSlidesByTopic, storageCustomSlidesKey]);
+  }, [uploadedSlidesByTopic, storageCustomSlidesKey, selectedCurriculum, selectedCourseKey, loadedCourseKey]);
 
   // Active topic resolution
   const activeUnit = curriculum.units.find(u => u.id === selectedUnitId) || curriculum.units[0];
@@ -932,6 +977,7 @@ export const CourseCurriculumPlayer: React.FC<CourseCurriculumPlayerProps> = ({
 
   // Update local inputs when topic changes
   useEffect(() => {
+    if (!selectedCurriculum || loadedCourseKey !== storageProgressKey) return;
     if (activeTopic) {
       // Load saved practice text if any
       const savedText = topicPracticesText[activeTopic.id] || '';
@@ -939,7 +985,9 @@ export const CourseCurriculumPlayer: React.FC<CourseCurriculumPlayerProps> = ({
       const isDone = !!topicPracticesSubmitted[activeTopic.id];
       setIsPracticeSubmitted(isDone);
       if (isDone) {
-        setPracticeFeedback('✅ Práctica entregada previamente y aprobada en tu expediente académico.');
+        setPracticeFeedback(studyProgressSyncEnabled
+          ? 'Práctica guardada en tu cuenta. Aún no se ha enviado al profesor.'
+          : 'Práctica guardada en este navegador. Aún no se ha enviado al profesor.');
       } else {
         setPracticeFeedback(null);
       }
@@ -957,7 +1005,7 @@ export const CourseCurriculumPlayer: React.FC<CourseCurriculumPlayerProps> = ({
 
       setCurrentSlideIndex(0);
     }
-  }, [activeTopic?.id]);
+  }, [activeTopic?.id, selectedCurriculum, loadedCourseKey, storageProgressKey, topicPracticesText, topicPracticesSubmitted, topicQuizScores]);
 
   // Flattened list of all topics
   const allTopicsFlattened = curriculum.units.flatMap(u => 
@@ -988,13 +1036,69 @@ export const CourseCurriculumPlayer: React.FC<CourseCurriculumPlayerProps> = ({
     }, 4500);
   };
 
+  const saveCloudChange = async (change: StudyProgressChange): Promise<StudyProgress | null> => {
+    if (progressSavePending.current) return null;
+    if (!auth.currentUser || auth.currentUser.uid !== student.uid) {
+      showCelebrationToast('Tu sesión ha cambiado. Inicia sesión de nuevo para guardar el progreso.');
+      return null;
+    }
+    progressSavePending.current = true;
+    setIsSavingProgress(true);
+    try {
+      const progress = await saveStudyProgress(db, student.uid, curriculum.courseId, {
+        unlocked: unlockedTopics,
+        completed: completedTopics,
+        quizScores: topicQuizScores,
+        practicesSubmitted: topicPracticesSubmitted,
+        practicesText: topicPracticesText,
+      }, change);
+      if (currentProgressKey.current !== storageProgressKey) return null;
+      setUnlockedTopics(progress.unlocked);
+      setCompletedTopics(progress.completed);
+      setTopicQuizScores(progress.quizScores);
+      setTopicPracticesSubmitted(progress.practicesSubmitted);
+      setTopicPracticesText(progress.practicesText);
+      return progress;
+    } catch (error) {
+      console.warn('No se pudo sincronizar el progreso:', error);
+      showCelebrationToast('No se pudo guardar el progreso en tu cuenta. Inténtalo de nuevo.');
+      return null;
+    } finally {
+      progressSavePending.current = false;
+      setIsSavingProgress(false);
+    }
+  };
+
   // REQUIREMENT 2: Strict Unlock & Advancement Handler
-  const handleAttemptCompleteAndAdvance = () => {
+  const handleAttemptCompleteAndAdvance = async () => {
     if (!activeTopic) return;
 
     // Strict validation: Must complete BOTH Quiz and Practice
     if (!isCurrentTopicEligibleToAdvance) {
       setShowStrictBlockedModal(true);
+      return;
+    }
+
+    if (studyProgressSyncEnabled) {
+      const nextTopic = allTopicsFlattened[currentTopicIndexInAll + 1];
+      const saved = await saveCloudChange({
+        completion: { topicId: activeTopic.id, passingScore: activeTopic.quiz.passingScore, nextTopicId: nextTopic?.id },
+      });
+      if (!saved) return;
+      if (!saved.completed.includes(activeTopic.id)) {
+        showCelebrationToast('La versión guardada del quiz o la práctica aún no permite avanzar.');
+        return;
+      }
+      if (nextTopic) {
+        setSelectedTopicId(nextTopic.id);
+        setSelectedUnitId(nextTopic.unitId);
+        setActiveTab('video');
+        setCurrentSlideIndex(0);
+        showCelebrationToast(`Tema ${activeTopic.topicNumber} completado y guardado.`);
+      } else {
+        showCelebrationToast(`Has completado el plan de ${curriculum.courseTitle}.`);
+      }
+      onProgressUpdated?.(Math.round((saved.completed.length / totalCourseTopics) * 100));
       return;
     }
 
@@ -1010,7 +1114,7 @@ export const CourseCurriculumPlayer: React.FC<CourseCurriculumPlayerProps> = ({
     if (nextTopic) {
       if (!unlockedTopics.includes(nextTopic.id)) {
         setUnlockedTopics(prev => [...prev, nextTopic.id]);
-        showCelebrationToast(`🎉 ¡Excelente! Has aprobado el quiz y entregado la práctica. Se ha desbloqueado el Tema ${nextTopic.topicNumber}: ${nextTopic.title}.`);
+        showCelebrationToast(`🎉 ¡Excelente! Has aprobado el quiz y guardado la práctica. Se ha desbloqueado el Tema ${nextTopic.topicNumber}: ${nextTopic.title}.`);
       } else {
         showCelebrationToast(`✅ Tema ${activeTopic.topicNumber} completado con éxito.`);
       }
@@ -1031,9 +1135,13 @@ export const CourseCurriculumPlayer: React.FC<CourseCurriculumPlayerProps> = ({
   };
 
   // Grade Quiz
-  const handleGradeQuiz = () => {
+  const handleGradeQuiz = async () => {
     if (!activeTopic) return;
     const questions = activeTopic.quiz.questions;
+    if (questions.length === 0) {
+      showCelebrationToast('Este cuestionario todavía no tiene preguntas.');
+      return;
+    }
     let correctCount = 0;
 
     questions.forEach((q, index) => {
@@ -1043,6 +1151,18 @@ export const CourseCurriculumPlayer: React.FC<CourseCurriculumPlayerProps> = ({
     });
 
     const score = Math.round((correctCount / questions.length) * 100);
+    if (studyProgressSyncEnabled) {
+      const nextTopic = allTopicsFlattened[currentTopicIndexInAll + 1];
+      const saved = await saveCloudChange({
+        quiz: { topicId: activeTopic.id, score },
+        completion: { topicId: activeTopic.id, passingScore: activeTopic.quiz.passingScore, nextTopicId: nextTopic?.id },
+      });
+      if (!saved) return;
+      showCelebrationToast(score >= activeTopic.quiz.passingScore
+        ? `Quiz de práctica aprobado con ${score}%. Progreso guardado en tu cuenta.`
+        : `Obtuviste ${score}%. Necesitas ${activeTopic.quiz.passingScore}% para aprobar.`);
+      return;
+    }
     setQuizScore(score);
     setIsQuizSubmitted(true);
 
@@ -1085,40 +1205,45 @@ export const CourseCurriculumPlayer: React.FC<CourseCurriculumPlayerProps> = ({
   };
 
   // Submit Practice
-  const handleSubmitPractice = () => {
+  const handleSubmitPractice = async () => {
     if (!activeTopic) return;
     if (!practiceText.trim()) {
       showCelebrationToast('Por favor escribe tu entrega antes de enviar.');
       return;
     }
 
-    setIsPracticeSubmitted(true);
-    setTopicPracticesSubmitted(prev => ({
-      ...prev,
-      [activeTopic.id]: true
-    }));
-    setTopicPracticesText(prev => ({
-      ...prev,
-      [activeTopic.id]: practiceText
-    }));
+    if (studyProgressSyncEnabled) {
+      const nextTopic = allTopicsFlattened[currentTopicIndexInAll + 1];
+      const saved = await saveCloudChange({
+        practice: { topicId: activeTopic.id, text: practiceText },
+        completion: { topicId: activeTopic.id, passingScore: activeTopic.quiz.passingScore, nextTopicId: nextTopic?.id },
+      });
+      if (!saved) return;
+      showCelebrationToast('Práctica guardada en tu cuenta.');
+      return;
+    }
 
+    const practicesSubmitted = { ...topicPracticesSubmitted, [activeTopic.id]: true };
+    const practicesText = { ...topicPracticesText, [activeTopic.id]: practiceText };
     try {
-      const storageKey = `pca_student_grades_${student.uid || student.email}`;
-      const existing = JSON.parse(localStorage.getItem(storageKey) || '[]');
-      const newGrade = {
-        id: `grade_practice_${activeTopic.id}_${Date.now()}`,
-        courseTitle: curriculum.courseTitle,
-        topicTitle: activeTopic.title,
-        type: 'Práctica de Temario',
-        grade: 96,
-        date: new Date().toLocaleDateString('es-DO', { day: '2-digit', month: 'short', year: 'numeric' })
-      };
-      const filtered = existing.filter((g: any) => g.topicTitle !== activeTopic.title || g.type !== 'Práctica de Temario');
-      localStorage.setItem(storageKey, JSON.stringify([...filtered, newGrade]));
-    } catch (e) {}
+      localStorage.setItem(storageSubmissionsKey, JSON.stringify({
+        quizScores: topicQuizScores,
+        practicesSubmitted,
+        practicesText,
+        lastUpdated: new Date().toISOString()
+      }));
+    } catch (error) {
+      console.warn('No se pudo guardar la práctica local:', error);
+      showCelebrationToast('No se pudo guardar la práctica en este navegador.');
+      return;
+    }
 
-    setPracticeFeedback('✅ Entrega evaluada con éxito (96/100). Cumple con los criterios de la rúbrica docente de Punta Cana Academy.');
-    showCelebrationToast('🚀 ¡Práctica y tarea entregada con éxito! (Requisito 2 de 2 cumplido).');
+    setIsPracticeSubmitted(true);
+    setTopicPracticesSubmitted(practicesSubmitted);
+    setTopicPracticesText(practicesText);
+
+    setPracticeFeedback('Práctica guardada en este navegador. Aún no se ha enviado al profesor.');
+    showCelebrationToast('Práctica guardada localmente (requisito 2 de 2 cumplido).');
 
     // If quiz is also already passed, auto-unlock
     if ((topicQuizScores[activeTopic.id] || 0) >= activeTopic.quiz.passingScore) {
@@ -1262,7 +1387,7 @@ export const CourseCurriculumPlayer: React.FC<CourseCurriculumPlayerProps> = ({
   // ====================================================================
   // SCREEN 1: REQUIREMENT 1 - COURSE SELECTOR HUB
   // ====================================================================
-  if (showCourseSelectorModal || !selectedCourseKey) {
+  if (showCourseSelectorModal || !selectedCurriculum) {
     return (
       <div className="h-screen w-full bg-[#030712] text-slate-200 flex flex-col font-sans overflow-y-auto antialiased selection:bg-cyan-500/30">
         
@@ -1299,14 +1424,30 @@ export const CourseCurriculumPlayer: React.FC<CourseCurriculumPlayerProps> = ({
               ¿Con qué curso deseas trabajar hoy?
             </h2>
             <p className="text-xs sm:text-sm text-slate-400">
-              Cada curso tiene su propio plan de estudio estructurado con unidades, temas, diapositivas interactivas, quizzes evaluativos y prácticas obligatorias.
+              {studyProgressSyncEnabled && !verifiedEnrollmentsEnabled
+                ? 'La sincronización del progreso no está disponible: faltan matrículas verificadas.'
+                : studyProgressSyncEnabled
+                ? 'Aquí aparecen tus cursos inscritos. El progreso de autoestudio se guarda en tu cuenta; no es una calificación oficial.'
+                : 'Aquí aparecen tus cursos inscritos. El progreso de los planes disponibles todavía se guarda solo en este navegador.'}
             </p>
           </div>
 
           {/* Grid of Courses */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            {Object.entries(CURRICULA_DATABASE).map(([key, c]) => {
-              const progressStorage = localStorage.getItem(`pca_curriculum_progress_${student.uid || 'demo'}_${c.courseId}`);
+            {enrolledCurricula.map((course) => {
+              const key = course.curriculumKey;
+              const c = key ? CURRICULA_DATABASE[key] : undefined;
+              if (!key || !c) {
+                return (
+                  <div key={course.id} className="rounded-2xl border-2 border-slate-800 bg-[#050b18] p-5 sm:p-6 space-y-3">
+                    <h3 className="text-base sm:text-lg font-black text-white">{course.title}</h3>
+                    <p className="text-xs text-slate-400">El plan de estudio de este curso aún no está disponible.</p>
+                  </div>
+                );
+              }
+              const progressStorage = studyProgressSyncEnabled
+                ? null
+                : localStorage.getItem(`pca_curriculum_progress_${student.uid || 'demo'}_${c.courseId}`);
               let completedCountForCard = 0;
               let totalTopicsForCard = 0;
               c.units.forEach(u => {
@@ -1363,25 +1504,33 @@ export const CourseCurriculumPlayer: React.FC<CourseCurriculumPlayerProps> = ({
                     </div>
 
                     {/* Progress Bar */}
-                    <div className="space-y-1.5">
-                      <div className="flex justify-between text-xs">
-                        <span className="text-slate-400 font-medium">Progreso del temario:</span>
-                        <span className="font-bold text-cyan-400">{cardPct}% completado</span>
+                    {!studyProgressSyncEnabled ? (
+                      <div className="space-y-1.5">
+                        <div className="flex justify-between text-xs">
+                          <span className="text-slate-400 font-medium">Progreso del temario:</span>
+                          <span className="font-bold text-cyan-400">{cardPct}% completado</span>
+                        </div>
+                        <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+                          <div
+                            className="h-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all duration-500"
+                            style={{ width: `${cardPct}%` }}
+                          />
+                        </div>
                       </div>
-                      <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
-                        <div 
-                          className="h-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all duration-500"
-                          style={{ width: `${cardPct}%` }}
-                        />
-                      </div>
-                    </div>
+                    ) : (
+                      <p className="text-xs text-slate-400">Abre el plan para consultar tu progreso sincronizado.</p>
+                    )}
                   </div>
 
                   <button
                     onClick={() => {
+                      if (progressSavePending.current) return;
+                      setLoadedCourseKey(null);
+                      if (key === selectedCourseKey) setProgressLoadRevision(revision => revision + 1);
                       setSelectedCourseKey(key);
                       setShowCourseSelectorModal(false);
                     }}
+                    disabled={isSavingProgress}
                     className="w-full btn-gradient-cyan py-3 rounded-xl text-slate-950 font-black text-xs shadow-md shadow-cyan-500/20 hover:scale-101 transition-all flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <BookOpen className="w-4 h-4 fill-slate-950" />
@@ -1392,12 +1541,32 @@ export const CourseCurriculumPlayer: React.FC<CourseCurriculumPlayerProps> = ({
               );
             })}
           </div>
+          {enrolledCurricula.length === 0 && (
+            <p className="text-center text-sm text-slate-400">Aún no tienes cursos inscritos.</p>
+          )}
 
           <div className="p-4 rounded-xl bg-slate-900/40 border border-slate-800 text-center text-xs text-slate-400 max-w-xl mx-auto">
             💡 Podrás alternar entre tus cursos en cualquier momento usando el botón <strong>"Cambiar Curso"</strong> ubicado en la barra superior.
           </div>
         </div>
 
+      </div>
+    );
+  }
+
+  if (loadedCourseKey !== storageProgressKey) {
+    if (!progressLoadError) {
+      return <LoadingScreen message="Cargando el progreso del curso..." />;
+    }
+    return (
+      <div className="min-h-screen bg-[#030712] text-slate-200 flex flex-col items-center justify-center gap-4 p-6">
+        <p>No se pudo cargar el progreso de este curso. Comprueba tu conexión y acceso.</p>
+        <button onClick={() => setProgressLoadRevision(revision => revision + 1)} className="btn-gradient-cyan px-4 py-2 rounded-xl text-slate-950 font-bold">
+          Reintentar
+        </button>
+        <button onClick={onBackToDashboard} className="text-cyan-400 font-bold underline">
+          Volver al Dashboard
+        </button>
       </div>
     );
   }
@@ -1426,7 +1595,10 @@ export const CourseCurriculumPlayer: React.FC<CourseCurriculumPlayerProps> = ({
 
           {/* REQUIREMENT 1: Course Switcher in Header */}
           <button
-            onClick={() => setShowCourseSelectorModal(true)}
+            onClick={() => {
+              if (!progressSavePending.current) setShowCourseSelectorModal(true);
+            }}
+            disabled={isSavingProgress}
             className="p-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-cyan-300 hover:text-white text-xs font-bold transition-all flex items-center gap-1 cursor-pointer shrink-0"
             title="Cambiar de curso"
           >
@@ -1645,6 +1817,7 @@ export const CourseCurriculumPlayer: React.FC<CourseCurriculumPlayerProps> = ({
                 <div className="flex flex-col sm:items-end gap-1.5 shrink-0">
                   <button
                     onClick={handleAttemptCompleteAndAdvance}
+                    disabled={isSavingProgress}
                     className={`px-4 py-2 rounded-xl font-black text-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shadow-md ${
                       isCurrentTopicEligibleToAdvance
                         ? 'btn-gradient-cyan text-slate-950 shadow-cyan-500/20 hover:scale-102'
@@ -1674,7 +1847,7 @@ export const CourseCurriculumPlayer: React.FC<CourseCurriculumPlayerProps> = ({
                     <span className={`flex items-center gap-0.5 ${
                       isCurrentPracticeDone ? 'text-emerald-400' : 'text-slate-400'
                     }`}>
-                      {isCurrentPracticeDone ? <Check className="w-3 h-3" /> : '○'} Práctica Entregada
+                      {isCurrentPracticeDone ? <Check className="w-3 h-3" /> : '○'} Práctica guardada
                     </span>
                   </div>
                 </div>
@@ -1775,7 +1948,7 @@ export const CourseCurriculumPlayer: React.FC<CourseCurriculumPlayerProps> = ({
                   <span>Práctica & Tarea</span>
                   {isCurrentPracticeDone ? (
                     <span className="px-1 py-0.2 rounded text-[9px] font-bold bg-emerald-500/20 text-emerald-300 flex items-center gap-0.5">
-                      <Check className="w-2.5 h-2.5" /> Entregada
+                      <Check className="w-2.5 h-2.5" /> Guardada
                     </span>
                   ) : (
                     <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
@@ -2272,7 +2445,7 @@ export const CourseCurriculumPlayer: React.FC<CourseCurriculumPlayerProps> = ({
                         )}
 
                         <button
-                          disabled={Object.keys(userQuizAnswers).length < activeTopic.quiz.questions.length}
+                          disabled={isSavingProgress || Object.keys(userQuizAnswers).length < activeTopic.quiz.questions.length}
                           onClick={handleGradeQuiz}
                           className="btn-gradient-cyan px-4 py-2 rounded-xl text-slate-950 font-black text-xs shadow-md shadow-cyan-500/20 hover:scale-102 transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                         >
@@ -2326,16 +2499,17 @@ export const CourseCurriculumPlayer: React.FC<CourseCurriculumPlayerProps> = ({
                         </label>
                         {isPracticeSubmitted && (
                           <span className="text-xs font-bold text-emerald-400 flex items-center gap-1">
-                            <CheckCircle2 className="w-3.5 h-3.5" /> Entregada y Aprobada
+                            <CheckCircle2 className="w-3.5 h-3.5" /> {studyProgressSyncEnabled ? 'Guardada en tu cuenta' : 'Guardada localmente'}
                           </span>
                         )}
                       </div>
 
                       <textarea
                         rows={6}
+                        disabled={isSavingProgress}
                         value={practiceText}
                         onChange={(e) => setPracticeText(e.target.value)}
-                        placeholder="Escribe aquí tu resolución del caso práctico o pega tu diálogo/código en inglés para ser evaluado..."
+                        placeholder="Escribe aquí tu resolución del caso práctico o pega tu diálogo/código en inglés..."
                         className="w-full p-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400 transition-colors"
                       />
                     </div>
@@ -2349,15 +2523,16 @@ export const CourseCurriculumPlayer: React.FC<CourseCurriculumPlayerProps> = ({
 
                     <div className="flex items-center justify-between pt-2">
                       <span className="text-[11px] text-slate-400">
-                        * Debes hacer clic en <strong>"Entregar Tarea y Validar"</strong> para habilitar el desbloqueo del tema siguiente.
+                        * Guarda la práctica para desbloquear el tema siguiente. No se envía al profesor.
                       </span>
 
                       <button
                         onClick={handleSubmitPractice}
+                        disabled={isSavingProgress}
                         className="btn-gradient-cyan px-4 py-2 rounded-xl text-slate-950 font-black text-xs shadow-md shadow-cyan-500/20 hover:scale-102 transition-all flex items-center gap-1.5 cursor-pointer"
                       >
                         <Send className="w-3.5 h-3.5" />
-                        <span>Entregar Tarea y Validar</span>
+                        <span>{isSavingProgress ? 'Guardando...' : studyProgressSyncEnabled ? 'Guardar práctica' : 'Guardar práctica local'}</span>
                       </button>
                     </div>
                   </div>
@@ -2391,6 +2566,7 @@ export const CourseCurriculumPlayer: React.FC<CourseCurriculumPlayerProps> = ({
 
                 <button
                   onClick={handleAttemptCompleteAndAdvance}
+                  disabled={isSavingProgress}
                   className={`px-4 py-2 rounded-xl font-black text-xs transition-all flex items-center gap-1.5 cursor-pointer shadow-md ${
                     isCurrentTopicEligibleToAdvance
                       ? 'btn-gradient-cyan text-slate-950 shadow-cyan-500/20 hover:scale-102'
@@ -2460,10 +2636,10 @@ export const CourseCurriculumPlayer: React.FC<CourseCurriculumPlayerProps> = ({
                   ) : (
                     <span className="w-4 h-4 rounded-full border border-rose-500 flex items-center justify-center text-[10px] text-rose-400">✕</span>
                   )}
-                  <span>2. Entregar la Práctica y Tarea Obligatoria</span>
+                  <span>2. Guardar la práctica obligatoria</span>
                 </span>
                 <span className={`font-bold ${isCurrentPracticeDone ? 'text-emerald-400' : 'text-rose-400'}`}>
-                  {isCurrentPracticeDone ? '✓ Entregada' : 'Pendiente'}
+                  {isCurrentPracticeDone ? '✓ Guardada' : 'Pendiente'}
                 </span>
               </div>
             </div>

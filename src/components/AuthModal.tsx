@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { FirebaseError } from 'firebase/app';
 import { Logo } from './Logo.tsx';
 import { 
   X, 
@@ -24,19 +25,18 @@ import {
   Sparkles
 } from 'lucide-react';
 import { 
-  saveStudentProfile, 
   getStudentProfile, 
-  getStudentProfileByEmail,
   StudentProfile, 
   auth, 
   googleProvider, 
   signInWithPopup,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
-  sendPasswordResetEmail
+  sendPasswordResetEmail,
+  sendEmailVerification,
+  fbSignOut
 } from '../lib/firebase.ts';
 import { 
-  recordPaymentInDatabase, 
   loadPayPalSdk, 
   createPayPalOrder, 
   capturePayPalOrder 
@@ -61,7 +61,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   targetPlanOrCourse = null,
   onSuccess,
 }) => {
-  const [mode, setMode] = useState<'signin' | 'signup' | 'forgot_password'>(initialMode);
+  const [mode, setMode] = useState<'signin' | 'signup' | 'forgot_password' | 'recover_access'>(initialMode);
   const [signupStep, setSignupStep] = useState<'account' | 'payment'>('account');
   
   // Form fields
@@ -135,6 +135,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       return;
     }
 
+    if (mode === 'recover_access') {
+      handleCreateExistingAccess();
+      return;
+    }
+
     // Signup validation
     if (!name.trim()) {
       setFormError('Por favor ingresa tu nombre completo.');
@@ -161,8 +166,51 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       return;
     }
 
-    // Advance directly to secure Payment / Activation without artificial PIN code steps
-    setSignupStep('payment');
+    setFormError('Los nuevos registros están temporalmente suspendidos mientras verificamos la seguridad del proceso de pago.');
+  };
+
+  const handleCreateExistingAccess = async () => {
+    setFormError(null);
+    setSuccessMessage(null);
+    const cleanEmail = identifier.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setFormError('Ingresa el correo que utilizabas en la academia.');
+      return;
+    }
+    if (!hasMinLength || !hasSpecialChar || !passwordsMatch) {
+      setFormError('La contraseña debe tener al menos 8 caracteres, un símbolo y coincidir con la confirmación.');
+      return;
+    }
+
+    setIsLoading(true);
+    let accountCreated = false;
+    try {
+      const { user } = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+      accountCreated = true;
+      try {
+        await sendEmailVerification(user);
+      } finally {
+        await fbSignOut(auth);
+      }
+      setPassword('');
+      setConfirmPassword('');
+      setMode('signin');
+      setSuccessMessage('Revisa tu correo y verifica la dirección. Luego contacta a la academia para recuperar tu perfil.');
+    } catch (error: unknown) {
+      console.warn('No se pudo crear el acceso para la cuenta existente:', error);
+      if (accountCreated) {
+        setPassword('');
+        setConfirmPassword('');
+        setMode('signin');
+        setFormError('El acceso se creó, pero no se completó el envío o cierre de sesión. Inicia sesión para volver a solicitar la verificación.');
+      } else if (error instanceof FirebaseError && error.code === 'auth/email-already-in-use') {
+        setFormError('Ya existe un acceso con este correo. Inicia sesión o utiliza la opción para restablecer tu contraseña.');
+      } else {
+        setFormError('No se pudo crear el acceso. Comprueba el correo y la conexión e inténtalo de nuevo.');
+      }
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   // Password Reset for Students via Firebase Auth
@@ -189,120 +237,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
-  // Shared real student activation & payment verification in Firestore
-  const executeAccountActivation = async (params: {
+  const executeAccountActivation = async (_params: {
     transactionId: string;
     orderId?: string;
     payerId?: string;
     methodName: string;
     paidAmount: number;
   }) => {
-    setIsProcessingPayment(true);
-    setFormError(null);
-
-    try {
-      const cleanEmail = identifier.trim().toLowerCase();
-      let realUid = '';
-
-      // Register account in Firebase Auth backend with resilient fallback
-      try {
-        const userCred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
-        realUid = userCred.user.uid;
-      } catch (authErr: any) {
-        if (authErr?.code === 'auth/email-already-in-use') {
-          try {
-            const userCred = await signInWithEmailAndPassword(auth, cleanEmail, password);
-            realUid = userCred.user.uid;
-          } catch (loginErr) {
-            realUid = 'stu_' + cleanEmail.replace(/[^a-z0-9]/g, '_');
-          }
-        } else {
-          console.warn('Firebase Auth fallback enabled:', authErr?.code);
-          realUid = 'stu_' + cleanEmail.replace(/[^a-z0-9]/g, '_');
-        }
-      }
-
-      const now = new Date();
-      const expiresAt = new Date(now.getTime() + (params.paidAmount >= 39 ? 365 : 12) * 24 * 60 * 60 * 1000);
-
-      const newInvoice = {
-        id: params.transactionId,
-        date: now.toLocaleDateString('es-ES', { day: '2-digit', month: 'short', year: 'numeric' }),
-        concept: params.paidAmount >= 39 
-          ? `Inscripción Programa Académico Oficial - ${displayedTitle}`
-          : `Activación de Prueba 12 Días - ${displayedTitle}`,
-        method: params.methodName,
-        amount: `$${params.paidAmount.toFixed(2)} USD`,
-        status: 'Aprobado y Verificado por PayPal'
-      };
-
-      try {
-        const currentInvoices = JSON.parse(localStorage.getItem('pca_student_invoices') || '[]');
-        localStorage.setItem('pca_student_invoices', JSON.stringify([newInvoice, ...currentInvoices]));
-      } catch (e) {}
-
-      const newStudent: StudentProfile = {
-        uid: realUid,
-        email: cleanEmail,
-        displayName: name.trim() || cleanEmail.split('@')[0],
-        role: 'student',
-        plan: params.paidAmount >= 39 ? 'mensual' : 'free_trial',
-        trialStartDate: now.toISOString(),
-        trialExpiresAt: expiresAt.toISOString(),
-        enrolledCourses: (targetPlanOrCourse && !targetPlanOrCourse.includes('Prueba') && !targetPlanOrCourse.includes('Plan')) 
-          ? [targetPlanOrCourse] 
-          : ['turismo-hospitalidad-lujo', 'programacion-web-fullstack'],
-        attendanceRate: 100,
-        averageGrade: 0,
-        completedLessons: [],
-        completedExams: 0,
-        phone: phone.trim() || undefined,
-      };
-
-      localStorage.setItem('pca_active_student', JSON.stringify(newStudent));
-
-      // Save student document and verified payment to Firestore backend
-      try {
-        await Promise.race([
-          Promise.all([
-            saveStudentProfile(newStudent),
-            recordPaymentInDatabase({
-              transactionId: params.transactionId,
-              orderId: params.orderId,
-              payerId: params.payerId,
-              studentUid: realUid,
-              studentEmail: cleanEmail,
-              studentName: newStudent.displayName,
-              amount: params.paidAmount,
-              currency: 'USD',
-              concept: newInvoice.concept,
-              status: 'COMPLETED',
-              gateway: 'paypal_js_sdk',
-            }),
-          ]),
-          new Promise((resolve) => setTimeout(resolve, 2000))
-        ]);
-      } catch (dbErr) {
-        console.warn('Firestore write warning:', dbErr);
-      }
-
-      setIsProcessingPayment(false);
-      setSuccessMessage('¡Pago y activación completados con éxito! Bienvenido a Punta Cana Academy.');
-
-      setTimeout(() => {
-        setSuccessMessage(null);
-        onClose();
-        if (onSuccess) {
-          onSuccess(newStudent);
-        }
-      }, 400);
-    } catch (err: any) {
-      console.warn('Payment activation error:', err);
-      setIsProcessingPayment(false);
-      setFormError('No se pudo procesar la activación. Por favor verifica tus datos.');
-    } finally {
-      setIsProcessingPayment(false);
-    }
+    setFormError('Los pagos y las activaciones están temporalmente suspendidos.');
   };
 
   // Card tab submission (Direct card charge)
@@ -449,107 +391,22 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     try {
       const cleanEmail = identifier.trim().toLowerCase();
 
-      // Acceso Prioritario: Alumna con pago confirmado Melad Philemond (Requisito 4)
-      if (cleanEmail === 'meladphilemond@gmail.com' && password.trim() === '175-0000-635-2.M') {
-        let user = null;
-        try {
-          const cred = await signInWithEmailAndPassword(auth, 'meladphilemond@gmail.com', '175-0000-635-2.M');
-          user = cred.user;
-        } catch (authErr: any) {
+      const { user } = await signInWithEmailAndPassword(auth, cleanEmail, password);
+
+      const profile = await getStudentProfile(user.uid);
+      if (!profile) {
+        if (!user.emailVerified) {
           try {
-            const cred = await createUserWithEmailAndPassword(auth, 'meladphilemond@gmail.com', '175-0000-635-2.M');
-            user = cred.user;
-          } catch (createErr) {}
-        }
-
-        const meladUid = user?.uid || 'stu_melad_philemond';
-        const meladStudent: StudentProfile = {
-          uid: meladUid,
-          email: 'meladphilemond@gmail.com',
-          displayName: 'Melad Philemond',
-          role: 'student',
-          plan: 'anual', // Alumna inscrita y con pago activo
-          trialStartDate: new Date().toISOString(),
-          trialExpiresAt: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
-          enrolledCourses: [
-            'turismo-hospitalidad-lujo',
-            'gestion-hoteleria-lujo',
-            'ingles-bilingue-hoteleria',
-            'programacion-web-fullstack',
-            'marketing-digital-turistico'
-          ],
-          attendanceRate: 100,
-          averageGrade: 98,
-          completedLessons: [],
-          completedExams: 0,
-          phone: '+1 (829) 555-0199'
-        };
-
-        await saveStudentProfile(meladStudent);
-        localStorage.setItem('pca_active_student', JSON.stringify(meladStudent));
-
-        setIsLoading(false);
-        setSuccessMessage('¡Bienvenida, Melad Philemond! Tu matrícula está activa.');
-        setTimeout(() => {
-          setSuccessMessage(null);
-          onClose();
-          if (onSuccess) onSuccess(meladStudent);
-        }, 250);
-        return;
-      }
-
-      // Autenticación en Firebase Auth con fallback resiliente
-      let user: any = null;
-      try {
-        const userCredential = await signInWithEmailAndPassword(auth, cleanEmail, password);
-        user = userCredential.user;
-      } catch (authErr: any) {
-        console.warn('Firebase Auth signIn warning:', authErr?.code);
-        // Si Email/Password está desactivado en la consola de Firebase o hay fallo de red, verificar en Firestore
-        if (authErr?.code === 'auth/operation-not-allowed' || authErr?.code === 'auth/network-request-failed') {
-          const existingProfile = await getStudentProfileByEmail(cleanEmail);
-          if (existingProfile) {
-            user = { uid: existingProfile.uid, displayName: existingProfile.displayName, email: cleanEmail };
-          } else {
-            const localStudentStr = localStorage.getItem('pca_active_student');
-            if (localStudentStr) {
-              const localParsed = JSON.parse(localStudentStr);
-              if (localParsed?.email === cleanEmail) {
-                user = { uid: localParsed.uid || ('stu_' + cleanEmail.replace(/[^a-z0-9]/g, '_')), displayName: localParsed.displayName, email: cleanEmail };
-              }
-            }
+            await sendEmailVerification(user);
+          } finally {
+            await fbSignOut(auth);
           }
+          setFormError('Para recuperar tu cuenta anterior, verifica el correo que acabamos de enviarte e inicia sesión de nuevo.');
+          return;
         }
-        if (!user) {
-          throw authErr;
-        }
-      }
-
-      let profile = await getStudentProfile(user.uid);
-      if (!profile) {
-        profile = await getStudentProfileByEmail(cleanEmail);
-      }
-      if (!profile) {
-        profile = {
-          uid: user.uid,
-          email: cleanEmail,
-          displayName: user.displayName || name.trim() || cleanEmail.split('@')[0],
-          role: 'student',
-          plan: 'free_trial',
-          trialStartDate: new Date().toISOString(),
-          trialExpiresAt: new Date(Date.now() + 12 * 24 * 60 * 60 * 1000).toISOString(),
-          enrolledCourses: ['turismo-hospitalidad-lujo', 'programacion-web-fullstack'],
-          attendanceRate: 100,
-          averageGrade: 0,
-          completedLessons: [],
-          completedExams: 0,
-        };
-        try {
-          await Promise.race([
-            saveStudentProfile(profile),
-            new Promise((resolve) => setTimeout(resolve, 1500))
-          ]);
-        } catch (e) {}
+        await fbSignOut(auth);
+        setFormError('Tu correo está verificado, pero tu perfil anterior aún requiere una recuperación segura. Contacta a la academia.');
+        return;
       }
 
       localStorage.setItem('pca_active_student', JSON.stringify(profile));
@@ -573,7 +430,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       } else if (err.code === 'auth/invalid-email') {
         setFormError('El formato del correo electrónico es inválido.');
       } else {
-        setFormError('Credenciales no válidas. Revisa tu correo y contraseña o regístrate como nuevo alumno.');
+        setFormError('No se pudo iniciar sesión o recuperar tu perfil. Comprueba tu conexión e inténtalo de nuevo.');
       }
     } finally {
       setIsLoading(false);
@@ -582,7 +439,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   // Back button handler for tablet/mobile and multi-step
   const handleBack = () => {
-    if (mode === 'forgot_password') {
+    if (mode === 'forgot_password' || mode === 'recover_access') {
       setMode('signin');
       setFormError(null);
       setSuccessMessage(null);
@@ -711,7 +568,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </div>
 
             {/* Mode Switch Tabs (Only on Account Step) */}
-            {signupStep === 'account' && (
+            {signupStep === 'account' && mode !== 'forgot_password' && (
               <div className="flex rounded-xl bg-gray-100 p-1 mb-3">
                 <button
                   type="button"
@@ -762,8 +619,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             )}
 
             {/* ================= STEP 1: ACCOUNT FORM ================= */}
-            {signupStep === 'account' && (
+            {signupStep === 'account' && mode !== 'forgot_password' && (
               <>
+                {mode === 'recover_access' && (
+                  <p className="mb-3 text-xs text-gray-600">
+                    Si ya eras estudiante, crea un acceso y verifica tu correo. La recuperación de tu perfil requiere revisión por la academia; no se crea una matrícula nueva.
+                  </p>
+                )}
                 <form onSubmit={handleAccountSubmit} className="space-y-2.5">
                   {/* Full Name field in Signup mode */}
                   {mode === 'signup' && (
@@ -866,10 +728,25 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         </button>
                       </div>
                     )}
+                    {mode === 'signin' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMode('recover_access');
+                          setFormError(null);
+                          setSuccessMessage(null);
+                          setPassword('');
+                          setConfirmPassword('');
+                        }}
+                        className="text-[11px] text-cyan-600 hover:text-cyan-700 font-bold hover:underline cursor-pointer"
+                      >
+                        Ya soy estudiante y necesito crear mi acceso
+                      </button>
+                    )}
                   </div>
 
                   {/* Confirm Password field in Signup mode (Req 5) */}
-                  {mode === 'signup' && (
+                  {(mode === 'signup' || mode === 'recover_access') && (
                     <div>
                       <label className="block text-xs font-bold text-gray-700 mb-0.5">
                         Confirmar Contraseña *
@@ -922,7 +799,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     ) : (
                       <>
                         <LogIn className="w-4 h-4" />
-                        <span>{mode === 'signin' ? 'Iniciar Sesión' : 'Continuar al Pago e Inscripción'}</span>
+                        <span>{mode === 'signin' ? 'Iniciar Sesión' : mode === 'recover_access' ? 'Crear acceso y verificar correo' : 'Continuar al Pago e Inscripción'}</span>
                       </>
                     )}
                   </button>

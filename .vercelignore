@@ -1,0 +1,15 @@
+.git
+.vercel
+.env*
+node_modules
+dist
+build
+coverage
+*.log
+firebase-credentials.json
+firestore-data.json
+.pca-paypal-sandbox-plans.json
+scripts
+tests
+setup-*.js
+*.md

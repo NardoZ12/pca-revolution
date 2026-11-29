@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { 
   ArrowLeft, 
   Mic, 
@@ -32,7 +32,7 @@ import {
 } from 'lucide-react';
 import { Logo } from './Logo.tsx';
 import { askTutorAI, ChatMessage } from '../lib/gemini.ts';
-import { StudentProfile, saveStudentProfile } from '../lib/firebase.ts';
+import { StudentProfile } from '../lib/firebase.ts';
 import { 
   subscribeToClassroomSession, 
   sendClassroomChatMessage 
@@ -40,14 +40,15 @@ import {
 import { LiveClassroomSession } from '../types/instructor.ts';
 import { getAllCourses } from '../data/coursesData.ts';
 import { 
-  getRobustCameraStream, 
-  stopCameraStreamSafely, 
   checkMediaPermissionsStatus, 
   requestExplicitHardwarePermissions, 
   MediaPermissionsStatus 
 } from '../lib/webrtcHelper.ts';
-import { Room, RoomEvent, Track, RemoteTrack } from 'livekit-client';
+import { Room, RoomEvent, Track } from 'livekit-client';
 import { createLiveKitSession } from '../lib/livekitRoom.ts';
+import { watchClassroomParticipants, type ClassroomParticipant } from '../lib/livekitParticipants.ts';
+import { LiveKitVideo } from './LiveKitVideo.tsx';
+import { RoomAudioStatus } from './RoomAudioStatus.tsx';
 
 interface LessonTopic {
   id: string;
@@ -87,13 +88,18 @@ export const VirtualClassroom: React.FC<VirtualClassroomProps> = ({
   
   // Real-time synchronization state & WebRTC refs
   const [classroomSession, setClassroomSession] = useState<LiveClassroomSession | null>(null);
-  const studentWebcamRef = useRef<HTMLVideoElement | null>(null);
-  const teacherLiveVideoRef = useRef<HTMLVideoElement | null>(null);
-  const studentStreamRef = useRef<MediaStream | null>(null);
   const liveKitRoomRef = useRef<Room | null>(null);
   const liveKitCourseRef = useRef<string | null>(null);
   const chatContainerRef = useRef<HTMLDivElement | null>(null);
   const [liveKitConnected, setLiveKitConnected] = useState(false);
+  const [liveKitError, setLiveKitError] = useState<string | null>(null);
+  const [liveKitRetry, setLiveKitRetry] = useState(0);
+  const [participants, setParticipants] = useState<ClassroomParticipant[]>([]);
+  const [localCameraTrack, setLocalCameraTrack] = useState<Track | null>(null);
+  const [mediaError, setMediaError] = useState<string | null>(null);
+  const handleVideoPlaybackError = useCallback(() => {
+    setMediaError('No se pudo reproducir el video. Comprueba los permisos del navegador.');
+  }, []);
 
   // Dynamic Course & Instructor resolution (Always real instructor, zero mock teacher names)
   const currentCourseObj = getAllCourses().find(c => 
@@ -105,121 +111,97 @@ export const VirtualClassroom: React.FC<VirtualClassroomProps> = ({
   // Chat state (Real-time synchronized, zero fake mock users)
   const [chatMessages, setChatMessages] = useState<Array<{ sender: string; text: string; time: string; isUser?: boolean }>>([]);
   const [chatInput, setChatInput] = useState('');
+  const [chatError, setChatError] = useState<string | null>(null);
 
   // Subscribe to real-time classroom session and synchronized chat
   useEffect(() => {
+    let disposed = false;
+    let sessionLive = false;
+    let connectionRevision = 0;
+    let stopWatching = () => {};
     const unsub = subscribeToClassroomSession((session) => {
       console.log(`📡 Classroom session update for course ${currentCourseObj?.id}:`, session);
       setClassroomSession(session);
-      const matchesCourse =
-        session.isLive &&
-        (!session.courseId ||
-          session.courseId === currentCourseObj?.id ||
-          session.courseTitle?.toLowerCase() === courseTitle.toLowerCase());
+      const matchesCourse = Boolean(session.isLive && currentCourseObj?.id &&
+        session.courseId === currentCourseObj.id);
+      sessionLive = matchesCourse;
 
-      if (matchesCourse && liveKitCourseRef.current !== session.courseId) {
-        liveKitCourseRef.current = session.courseId || currentCourseObj?.id || courseTitle;
-        const roomName = `pca-course-${liveKitCourseRef.current}`;
+      if (matchesCourse && currentCourseObj && liveKitCourseRef.current !== currentCourseObj.id) {
+        const revision = ++connectionRevision;
+        liveKitCourseRef.current = currentCourseObj.id;
+        setLiveKitError(null);
         createLiveKitSession({
-          roomName,
-          participantName: student.displayName,
-          participantIdentity: `student-${student.uid}`,
+          courseId: currentCourseObj.id,
           role: 'student',
         }).then(({ room }) => {
+          if (disposed || !sessionLive || revision !== connectionRevision) {
+            room.disconnect();
+            return;
+          }
           liveKitRoomRef.current = room;
           setLiveKitConnected(true);
-          console.log('✅ LiveKit room connected. Remote participants:', room.remoteParticipants.size);
-
-          // Subscribe to new tracks
-          room.on(RoomEvent.TrackSubscribed, (track: RemoteTrack) => {
-            console.log('📹 Track subscribed:', track.kind, track.source);
-            if (track.kind === Track.Kind.Video && teacherLiveVideoRef.current) {
-              console.log('🎥 Attaching video track to ref');
-              track.attach(teacherLiveVideoRef.current);
-            }
-            if (track.kind === Track.Kind.Audio) {
-              console.log('🔊 Attaching audio track');
-              track.attach();
-            }
-          });
-
-          // Attach existing tracks
-          room.remoteParticipants.forEach((participant) => {
-            console.log('👤 Remote participant:', participant.name, participant.identity);
-            participant.videoTrackPublications.forEach((publication) => {
-              if (publication.track && publication.track.kind === Track.Kind.Video && teacherLiveVideoRef.current) {
-                console.log('🎥 Attaching existing video track');
-                publication.track.attach(teacherLiveVideoRef.current);
-              }
-            });
-            participant.audioTrackPublications.forEach((publication) => {
-              if (publication.track) {
-                console.log('🔊 Attaching existing audio track');
-                publication.track.attach();
-              }
-            });
+          stopWatching = watchClassroomParticipants(room, setParticipants);
+          room.on(RoomEvent.Disconnected, () => {
+            if (disposed || liveKitRoomRef.current !== room) return;
+            stopWatching();
+            liveKitRoomRef.current = null;
+            liveKitCourseRef.current = null;
+            setParticipants([]);
+            setLocalCameraTrack(null);
+            setCamActive(false);
+            setMicActive(false);
+            setLiveKitConnected(false);
+            setLiveKitError('Se perdió la conexión con el aula.');
           });
         }).catch((error) => {
+          if (disposed || !sessionLive || revision !== connectionRevision) return;
           console.warn('LiveKit student connection error:', error);
+          liveKitCourseRef.current = null;
           setLiveKitConnected(false);
+          setLiveKitError(error instanceof Error ? error.message : 'No se pudo conectar al aula.');
         });
-      } else if (!session.isLive && liveKitRoomRef.current) {
+      } else if (!matchesCourse) {
+        connectionRevision++;
+        stopWatching();
         console.log('❌ Class ended, disconnecting LiveKit');
-        liveKitRoomRef.current.disconnect();
+        liveKitRoomRef.current?.disconnect();
         liveKitRoomRef.current = null;
         liveKitCourseRef.current = null;
         setLiveKitConnected(false);
+        setParticipants([]);
+        setLocalCameraTrack(null);
+        setCamActive(false);
+        setMicActive(false);
+        setLiveKitError(null);
         setChatMessages([]); // Clear chat when class ends
       }
       
-      if (session.isLive && session.chatMessages && session.chatMessages.length > 0) {
+      if (matchesCourse && session.chatMessages && session.chatMessages.length > 0) {
         setChatMessages(session.chatMessages.map(m => ({
-          sender: m.sender + (m.role === 'teacher' ? ' (Docente)' : ''),
+          sender: m.sender + (m.role === 'teacher' ? ' (Docente)' : ' (Estudiante)'),
           text: m.text,
           time: m.time,
-          isUser: m.sender === student.displayName
+          isUser: m.senderUid === student.uid
         })));
-      } else if (!session.isLive) {
+      } else if (!matchesCourse) {
         setChatMessages([]); // Clear chat when session ends
       }
     }, currentCourseObj?.id);
 
     return () => {
+      disposed = true;
       unsub();
+      stopWatching();
       if (liveKitRoomRef.current) {
         liveKitRoomRef.current.disconnect();
         liveKitRoomRef.current = null;
       }
-      if (studentStreamRef.current) {
-        studentStreamRef.current.getTracks().forEach(t => t.stop());
-      }
+      liveKitCourseRef.current = null;
     };
-  }, [student.displayName, currentCourseObj?.id]);
+  }, [student.displayName, currentCourseObj?.id, liveKitRetry]);
 
   // Exit confirmation modal state (Requirement 13)
   const [showExitConfirmModal, setShowExitConfirmModal] = useState(false);
-  const [teacherLiveFrame, setTeacherLiveFrame] = useState<string | null>(null);
-
-  // Real-time video frame broadcast listener from teacher
-  useEffect(() => {
-    let streamChan: BroadcastChannel | null = null;
-    try {
-      if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
-        streamChan = new BroadcastChannel('pca_teacher_stream');
-        streamChan.onmessage = (event) => {
-          if (event.data?.type === 'live_frame' && event.data.frame) {
-            setTeacherLiveFrame(event.data.frame);
-          }
-        };
-      }
-    } catch (e) {
-      console.warn('Live stream channel error:', e);
-    }
-    return () => {
-      if (streamChan) streamChan.close();
-    };
-  }, []);
-
   // Monitor when teacher ends the class and notify student
   useEffect(() => {
     if (classroomSession && !classroomSession.isLive && liveKitConnected) {
@@ -326,7 +308,6 @@ export const VirtualClassroom: React.FC<VirtualClassroomProps> = ({
     })));
   };
 
-  const [isRealCam, setIsRealCam] = useState(false);
   const [hardwareAccessDenied, setHardwareAccessDenied] = useState(false);
   const [showDiagnosticModal, setShowDiagnosticModal] = useState(false);
   const [permissionStatus, setPermissionStatus] = useState<MediaPermissionsStatus | null>(null);
@@ -348,18 +329,9 @@ export const VirtualClassroom: React.FC<VirtualClassroomProps> = ({
     try {
       const res = await requestExplicitHardwarePermissions();
       if (res.granted && res.stream) {
-        if (studentStreamRef.current) {
-          stopCameraStreamSafely(studentStreamRef.current);
-        }
-        studentStreamRef.current = res.stream;
-        setIsRealCam(true);
-        setCamActive(true);
-        setMicActive(true);
+        res.stream.getTracks().forEach(track => track.stop());
         setHardwareAccessDenied(false);
-        if (studentWebcamRef.current) {
-          studentWebcamRef.current.srcObject = res.stream;
-          studentWebcamRef.current.play().catch(() => {});
-        }
+        setPermissionErrorMsg('Permisos concedidos. Usa los botones de cámara y micrófono para activarlos.');
         const updated = await checkMediaPermissionsStatus();
         setPermissionStatus(updated);
       } else {
@@ -376,119 +348,58 @@ export const VirtualClassroom: React.FC<VirtualClassroomProps> = ({
     }
   };
 
-  const [userDisabledCam, setUserDisabledCam] = useState(false);
-
-  // Auto-connect student camera on mount if not disabled
-  useEffect(() => {
-    let isMounted = true;
-    (async () => {
-      if (userDisabledCam) return;
-      try {
-        const result = await getRobustCameraStream(student.displayName, 'student');
-        if (!isMounted) {
-          result.stop();
-          return;
-        }
-        studentStreamRef.current = result.stream;
-        setIsRealCam(result.isRealCamera);
-        if (result.hardwareAccessDenied) {
-          setHardwareAccessDenied(true);
-        }
-        setCamActive(true);
-        setMicActive(true);
-        if (studentWebcamRef.current) {
-          studentWebcamRef.current.srcObject = result.stream;
-          studentWebcamRef.current.play().catch(() => {});
-        }
-        runDiagnosticCheck();
-      } catch (err) {
-        console.warn('Auto start student camera error:', err);
-      }
-    })();
-
-    return () => {
-      isMounted = false;
-      if (studentStreamRef.current) {
-        stopCameraStreamSafely(studentStreamRef.current);
-      }
-    };
-  }, [student.displayName, userDisabledCam]);
-
-  // Keep video element synced with stream whenever camActive changes
-  useEffect(() => {
-    if (camActive && studentStreamRef.current && studentWebcamRef.current) {
-      if (studentWebcamRef.current.srcObject !== studentStreamRef.current) {
-        studentWebcamRef.current.srcObject = studentStreamRef.current;
-        studentWebcamRef.current.play().catch(() => {});
-      }
-    }
-  }, [camActive]);
-
-  // WebRTC Real Browser Camera & Microphone for Student with guaranteed HD fallback
   const toggleStudentCamera = async () => {
-    if (!camActive) {
-      setUserDisabledCam(false);
-      if (liveKitRoomRef.current) {
-        await liveKitRoomRef.current.localParticipant.setCameraEnabled(true);
-        setCamActive(true);
-        setMicActive(true);
-        return;
-      }
-      try {
-        const result = await getRobustCameraStream(student.displayName, 'student');
-        studentStreamRef.current = result.stream;
-        setIsRealCam(result.isRealCamera);
-        if (studentWebcamRef.current) {
-          studentWebcamRef.current.srcObject = result.stream;
-          studentWebcamRef.current.play().catch(() => {});
-        }
-        setCamActive(true);
-        setMicActive(true);
-      } catch (err) {
-        console.warn('Student camera initialization error:', err);
-      }
-    } else {
-      setUserDisabledCam(true);
-      if (liveKitRoomRef.current) {
-        await liveKitRoomRef.current.localParticipant.setCameraEnabled(false);
-      }
-      if (studentStreamRef.current) {
-        stopCameraStreamSafely(studentStreamRef.current);
-        studentStreamRef.current = null;
-      }
-      if (studentWebcamRef.current) {
-        studentWebcamRef.current.srcObject = null;
-      }
-      setCamActive(false);
+    const room = liveKitRoomRef.current;
+    if (!room || !liveKitConnected) {
+      setMediaError('Conéctate al aula antes de activar la cámara.');
+      return;
+    }
+    try {
+      const next = !camActive;
+      await room.localParticipant.setCameraEnabled(next);
+      setLocalCameraTrack(next ? room.localParticipant.getTrackPublication(Track.Source.Camera)?.track || null : null);
+      setCamActive(next);
+      setMediaError(null);
+    } catch (error) {
+      console.warn('No se pudo cambiar la cámara del estudiante:', error);
+      setMediaError('No se pudo activar la cámara. Comprueba los permisos y el dispositivo.');
     }
   };
 
-  const toggleStudentMic = () => {
-    const nextEnabled = !micActive;
-    if (liveKitRoomRef.current) {
-      liveKitRoomRef.current.localParticipant
-        .setMicrophoneEnabled(nextEnabled)
-        .catch((error) => console.warn('LiveKit student microphone error:', error));
+  const toggleStudentMic = async () => {
+    const room = liveKitRoomRef.current;
+    if (!room || !liveKitConnected) {
+      setMediaError('Conéctate al aula antes de activar el micrófono.');
+      return;
     }
-    if (studentStreamRef.current) {
-      studentStreamRef.current.getAudioTracks().forEach(t => {
-        t.enabled = nextEnabled;
-      });
+    try {
+      const next = !micActive;
+      await room.localParticipant.setMicrophoneEnabled(next);
+      setMicActive(next);
+      setMediaError(null);
+    } catch (error) {
+      console.warn('No se pudo cambiar el micrófono del estudiante:', error);
+      setMediaError('No se pudo activar el micrófono. Comprueba los permisos y el dispositivo.');
     }
-    setMicActive(nextEnabled);
   };
 
   const handleSendChatMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!chatInput.trim()) return;
     const text = chatInput.trim();
-    setChatInput('');
-    await sendClassroomChatMessage({
-      sender: student.displayName,
-      role: 'student',
-      text,
-      courseId: currentCourseObj?.id
-    });
+    try {
+      await sendClassroomChatMessage({
+        sender: student.displayName,
+        role: 'student',
+        text,
+        courseId: currentCourseObj?.id
+      });
+      setChatInput(current => current === text ? '' : current);
+      setChatError(null);
+    } catch (error) {
+      console.warn('No se pudo enviar el mensaje:', error);
+      setChatError('No se pudo enviar el mensaje. Inténtalo de nuevo.');
+    }
   };
 
   const handleAskTutor = async (e: React.FormEvent) => {
@@ -540,22 +451,17 @@ export const VirtualClassroom: React.FC<VirtualClassroomProps> = ({
         status: 'Presente'
       };
       localStorage.setItem(storageKey, JSON.stringify([newRecord, ...existing]));
-    } catch (e) {}
-    // Persist in student profile
-    saveStudentProfile({
-      uid: student.uid,
-      attendanceRate: 100,
-    });
+    } catch (error) {
+      console.warn('No se pudo guardar la asistencia local:', error);
+    }
   };
 
   const isThisCourseLive = Boolean(
-    classroomSession?.isLive && (
-      !classroomSession.courseId ||
-      classroomSession.courseId === currentCourseObj?.id ||
-      classroomSession.courseTitle?.toLowerCase() === courseTitle.toLowerCase() ||
-      classroomSession.courseTitle?.toLowerCase() === currentCourseObj?.title?.toLowerCase()
-    )
+    classroomSession?.isLive && currentCourseObj?.id &&
+    classroomSession.courseId === currentCourseObj.id
   );
+  const teacher = participants.find(participant => participant.identity.startsWith('teacher-'));
+  const teacherVideo = teacher?.screen || teacher?.camera;
 
   if (!isThisCourseLive) {
     return (
@@ -592,7 +498,7 @@ export const VirtualClassroom: React.FC<VirtualClassroomProps> = ({
   }
 
   return (
-    <div className="min-h-screen bg-[#040814] text-slate-200 flex flex-col">
+    <div className="min-h-screen lg:h-[100dvh] lg:min-h-0 lg:overflow-hidden bg-[#040814] text-slate-200 flex flex-col">
       {/* Top Bar */}
       <header className="bg-[#070e1c] border-b border-slate-800/80 px-4 sm:px-6 py-3 flex items-center justify-between gap-3 sticky top-0 z-30">
         <div className="flex items-center gap-3 sm:gap-4 overflow-hidden">
@@ -649,7 +555,7 @@ export const VirtualClassroom: React.FC<VirtualClassroomProps> = ({
       </header>
 
       {/* Main Container: Video stage & Right Sidebar */}
-      <div className="flex-1 flex flex-col lg:flex-row overflow-hidden">
+      <div className="flex-1 min-h-0 flex flex-col lg:flex-row lg:overflow-hidden">
         
         {/* Left: Video & Meeting Stage */}
         <div className="flex-1 flex flex-col bg-[#020612] p-3 sm:p-5 overflow-y-auto">
@@ -657,30 +563,26 @@ export const VirtualClassroom: React.FC<VirtualClassroomProps> = ({
           {/* Main Stage Video */}
           <div className="relative w-full aspect-video max-h-[65vh] bg-[#070e1c] rounded-2xl border border-cyan-500/20 shadow-2xl overflow-hidden flex items-center justify-center group">
             
-            <video
-              ref={teacherLiveVideoRef}
-              autoPlay
-              playsInline
-              className={`w-full h-full object-contain ${liveKitConnected ? 'block' : 'hidden'}`}
-            />
+            {teacherVideo && liveKitConnected && (
+              <LiveKitVideo track={teacherVideo} playing={isPlaying} onPlaybackError={handleVideoPlaybackError} className="w-full h-full object-contain" />
+            )}
 
-            {/* Live Camera Stream from Teacher or HD looping teacher video */}
-            {!liveKitConnected && teacherLiveFrame ? (
-              <img
-                src={teacherLiveFrame}
-                alt="Transmisión de cámara del docente en directo"
-                className="w-full h-full object-cover"
-              />
-            ) : !liveKitConnected ? (
-              <video
-                src="https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260328_115001_bcdaa3b4-03de-47e7-ad63-ae3e392c32d4.mp4"
-                autoPlay
-                muted
-                loop
-                playsInline
-                className="w-full h-full object-cover"
-              />
-            ) : null}
+            {(!liveKitConnected || !teacherVideo) && (
+              <div className="relative z-10 p-4 text-center text-sm text-slate-300 space-y-3">
+                <p>{liveKitError || (liveKitConnected
+                  ? 'Esperando el video del docente.'
+                  : 'Conectando con la transmisión del docente...')}</p>
+                {liveKitError && (
+                  <button
+                    type="button"
+                    onClick={() => setLiveKitRetry(value => value + 1)}
+                    className="text-cyan-400 font-bold underline"
+                  >
+                    Reintentar conexión
+                  </button>
+                )}
+              </div>
+            )}
 
 
             {/* Dark vignette */}
@@ -711,21 +613,15 @@ export const VirtualClassroom: React.FC<VirtualClassroomProps> = ({
           {/* Student WebRTC Presence & Video Bar (Real Data Only - Zero Stock Photos or Fake Attendees) */}
           <div className="mt-3 p-3 rounded-2xl bg-[#060c1c] border border-cyan-500/30 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-lg">
             <div className="flex items-center gap-3 w-full sm:w-auto">
-              {camActive ? (
+              {camActive && localCameraTrack ? (
                 <div className="relative w-28 h-20 rounded-xl overflow-hidden bg-slate-950 border-2 border-cyan-500/50 shadow-md shrink-0">
-                  <video
-                    ref={studentWebcamRef}
-                    autoPlay
-                    playsInline
-                    muted
-                    className="w-full h-full object-cover scale-x-[-1]"
-                  />
+                  <LiveKitVideo track={localCameraTrack} muted className="w-full h-full object-cover scale-x-[-1]" />
                   <div className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-slate-950/90 text-[9px] font-bold text-cyan-300 flex items-center gap-1">
                     {micActive ? <Mic className="w-2.5 h-2.5 text-emerald-400" /> : <MicOff className="w-2.5 h-2.5 text-slate-400" />}
                     <span>{student.displayName.split(' ')[0]}</span>
                   </div>
                   <span className="absolute top-1 right-1 px-1.5 py-0.2 rounded bg-emerald-950/90 text-[8px] font-bold text-emerald-300 border border-emerald-500/30">
-                    {isRealCam ? 'Webcam' : 'En Vivo'}
+                    Webcam
                   </span>
                 </div>
               ) : (
@@ -740,7 +636,7 @@ export const VirtualClassroom: React.FC<VirtualClassroomProps> = ({
                     {student.displayName}
                   </p>
                   <span className="text-[10px] px-2 py-0.2 rounded bg-cyan-950 text-cyan-300 border border-cyan-500/30 font-semibold">
-                    Alumno Conectado
+                    {liveKitConnected ? 'Alumno Conectado' : 'Sin conexión'}
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-400 mt-0.5">
@@ -750,6 +646,11 @@ export const VirtualClassroom: React.FC<VirtualClassroomProps> = ({
                 </p>
               </div>
             </div>
+
+            {mediaError && (
+              <p role="alert" className="mt-3 text-xs text-amber-300">{mediaError}</p>
+            )}
+            {liveKitConnected && liveKitRoomRef.current && <RoomAudioStatus room={liveKitRoomRef.current} />}
 
             <div className="flex items-center gap-2 w-full sm:w-auto shrink-0 justify-end">
               <button
@@ -788,7 +689,7 @@ export const VirtualClassroom: React.FC<VirtualClassroomProps> = ({
                     Permiso de cámara física no detectado o bloqueado por el navegador
                   </p>
                   <p className="text-[11px] text-amber-300/80">
-                    Tu transmisión se encuentra activa en modo <strong>Cámara Virtual HD</strong> para no interrumpir tu clase.
+                    Revisa los permisos del navegador y vuelve a activar la cámara.
                   </p>
                 </div>
               </div>
@@ -864,7 +765,7 @@ export const VirtualClassroom: React.FC<VirtualClassroomProps> = ({
         </div>
 
         {/* Right Sidebar: Tabs for Temario, Chat, Tutor IA */}
-        <aside className="w-full lg:w-96 bg-[#070e1c] border-t lg:border-t-0 lg:border-l border-slate-800/80 flex flex-col h-[500px] lg:h-auto">
+        <aside className="w-full lg:w-96 bg-[#070e1c] border-t lg:border-t-0 lg:border-l border-slate-800/80 flex flex-col h-[500px] lg:h-auto lg:min-h-0 shrink-0">
           
           {/* Tab Selector Buttons */}
           <div className="grid grid-cols-3 border-b border-slate-800 p-2 gap-1 bg-slate-900/60">
@@ -907,7 +808,7 @@ export const VirtualClassroom: React.FC<VirtualClassroomProps> = ({
 
           {/* TAB 1: TEMARIO DIVIDIDO POR UNIDADES Y TEMAS */}
           {activeTab === 'temario' && (
-            <div className="flex-1 overflow-y-auto p-4 space-y-4">
+            <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
               <div className="flex items-center justify-between text-xs text-slate-400 border-b border-slate-800 pb-2">
                 <span>Estructura Oficial del Programa</span>
                 <span className="text-cyan-400 font-bold">{completedTopics} de {totalTopics} temas</span>
@@ -970,8 +871,8 @@ export const VirtualClassroom: React.FC<VirtualClassroomProps> = ({
 
           {/* TAB 2: LIVE CHAT */}
           {activeTab === 'chat' && (
-            <div className="flex-1 flex flex-col h-full overflow-hidden">
-              <div ref={chatContainerRef} className="flex-1 overflow-y-auto p-4 space-y-3 flex flex-col">
+            <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+              <div ref={chatContainerRef} className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3 flex flex-col">
                 {chatMessages.length === 0 ? (
                   <div className="flex items-center justify-center h-full text-slate-400 text-xs">
                     Los mensajes aparecerán aquí cuando comience la clase
@@ -989,6 +890,7 @@ export const VirtualClassroom: React.FC<VirtualClassroomProps> = ({
                 )}
               </div>
 
+              {chatError && <p className="px-3 text-xs text-red-300">{chatError}</p>}
               <form onSubmit={handleSendChatMessage} className="p-3 border-t border-slate-800 flex gap-2">
                 <input
                   type="text"
@@ -1017,7 +919,7 @@ export const VirtualClassroom: React.FC<VirtualClassroomProps> = ({
                 </span>
               </div>
 
-              <div className="flex-1 overflow-y-auto p-4 space-y-3">
+              <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3">
                 {tutorMessages.map((msg) => (
                   <div 
                     key={msg.id} 
@@ -1093,9 +995,9 @@ export const VirtualClassroom: React.FC<VirtualClassroomProps> = ({
               <div className="flex items-center justify-between">
                 <span className="text-slate-300 font-medium">Estado de Transmisión:</span>
                 <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                  isRealCam ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                  camActive ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
                 }`}>
-                  {isRealCam ? '✓ Cámara WebRTC del Dispositivo' : '⚠️ Cámara Virtual HD Activa'}
+                  {camActive ? '✓ Cámara del dispositivo activa' : 'Cámara apagada'}
                 </span>
               </div>
 

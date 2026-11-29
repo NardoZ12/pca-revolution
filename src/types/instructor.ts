@@ -146,6 +146,7 @@ export interface LiveTask {
 export interface ClassroomChatMessage {
   id: string;
   sender: string;
+  senderUid?: string;
   role: 'teacher' | 'student';
   text: string;
   time: string;
@@ -159,6 +160,7 @@ export interface LiveClassroomSession {
   isLive: boolean;
   topicTitle: string;
   startedAt?: string;
+  endedAt?: string | null;
   viewerCount: number;
   chatMessages: ClassroomChatMessage[];
 }

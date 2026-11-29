@@ -6,3 +6,9 @@ coverage/
 *.log
 .env*
 !.env.example
+firebase-credentials.json
+firestore-data.json
+.pca-paypal-sandbox-plans.json
+
+.vercel
+.env*.local

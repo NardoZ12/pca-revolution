@@ -13,8 +13,7 @@ import {
   subscribeToAnnouncements,
   subscribeToClassroomSession,
   submitStudentJustification,
-  submitStudentTask,
-  createTeacherAnnouncement
+  submitStudentTask
 } from '../lib/syncService';
 import { 
   notifyLiveClassStarted, 
@@ -69,9 +68,12 @@ import {
   Upload,
   FileQuestion
 } from 'lucide-react';
-import { StudentProfile, saveStudentProfile } from '../lib/firebase.ts';
-import { COURSES_LIST, Course, getAllCourses } from '../data/coursesData.ts';
-import { CourseCurriculumPlayer } from './CourseCurriculumPlayer.tsx';
+import { auth, db, StudentProfile, updateStudentProfile } from '../lib/firebase.ts';
+import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { COURSES_LIST, Course, getCoursePriceDisplay, useCourseCatalog } from '../data/coursesData.ts';
+import { CourseCurriculumPlayer, CURRICULA_DATABASE } from './CourseCurriculumPlayer.tsx';
+import { getEnrolledCurricula } from '../lib/curriculumEnrollment.ts';
+import { watchEnrolledClassrooms } from '../lib/enrolledClassrooms.ts';
 
 interface StudentDashboardProps {
   student: StudentProfile;
@@ -136,13 +138,16 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const [liveJustifications, setLiveJustifications] = useState<AbsenceJustification[]>([]);
   const [liveSubmissions, setLiveSubmissions] = useState<StudentTaskSubmission[]>([]);
   const [liveAnnouncements, setLiveAnnouncements] = useState<TeacherAnnouncement[]>([]);
-  const [classroomSession, setClassroomSession] = useState<LiveClassroomSession | null>(null);
+  const [classroomSessions, setClassroomSessions] = useState<Record<string, LiveClassroomSession>>({});
+  const classroomSession = Object.values(classroomSessions).find(session => session.isLive) || null;
 
   // Submit task modal state
   const [showTaskSubmitModal, setShowTaskSubmitModal] = useState(false);
   const [selectedTaskForSubmit, setSelectedTaskForSubmit] = useState<LiveTask | null>(null);
   const [taskSubmissionText, setTaskSubmissionText] = useState('');
   const [taskAttachmentName, setTaskAttachmentName] = useState('');
+  const [isSubmittingTask, setIsSubmittingTask] = useState(false);
+  const taskSubmissionPending = useRef(false);
 
   // Justify absence form state
   const [justifyDate, setJustifyDate] = useState('2026-11-04');
@@ -151,21 +156,27 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const [justifyExplanation, setJustifyExplanation] = useState('');
   const [justifyProofName, setJustifyProofName] = useState('Constancia_Laboral_Hotel.pdf');
   const [showLivePopupAlert, setShowLivePopupAlert] = useState(true);
+  const [alertCourseId, setAlertCourseId] = useState<string | null>(null);
 
   // Real-time synchronization listeners
   useEffect(() => {
+    const scope = {
+      uid: student.uid,
+      role: 'student' as const,
+      courseIds: student.enrolledCourses || [],
+    };
     const unsubTasks = subscribeToTasks((tasks) => {
       setLiveTasks(tasks);
-    });
+    }, scope);
     const unsubJusts = subscribeToJustifications((justs) => {
       setLiveJustifications(justs);
-    });
+    }, scope);
     const unsubSubs = subscribeToSubmissions((subs) => {
       setLiveSubmissions(subs);
-    });
+    }, scope);
     const unsubAnns = subscribeToAnnouncements((anns) => {
       setLiveAnnouncements(anns);
-    });
+    }, scope);
 
     return () => {
       unsubTasks();
@@ -173,7 +184,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       unsubSubs();
       unsubAnns();
     };
-  }, []);
+  }, [student.uid, student.enrolledCourses]);
 
   // Request notification permissions on component mount
   useEffect(() => {
@@ -209,18 +220,23 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       triggerToast('Por favor escribe la explicación del justificante.');
       return;
     }
-    await submitStudentJustification({
-      studentId: student.uid || 'stu_demo_01',
-      studentName: student.displayName || 'Nardo Zorrilla',
-      courseId: 'ingles-bilingue-hoteleria',
-      courseTitle: justifyCourse,
-      classDate: justifyDate,
-      reason: `${justifyReason}: ${justifyExplanation.trim()}`,
-      documentProofName: justifyProofName || 'Comprobante_Adjunto.pdf'
-    });
-    setShowJustifyModal(false);
-    setJustifyExplanation('');
-    triggerToast('¡Justificación enviada al profesor encargado! Aparece en su lista de revisión al instante.');
+    try {
+      await submitStudentJustification({
+        studentId: student.uid,
+        studentName: student.displayName || 'Nardo Zorrilla',
+        courseId: allCatalogCourses.find(course => course.title === justifyCourse)?.id || 'ingles-bilingue-caribe',
+        courseTitle: justifyCourse,
+        classDate: justifyDate,
+        reason: `${justifyReason}: ${justifyExplanation.trim()}`,
+        documentProofName: justifyProofName || 'Comprobante_Adjunto.pdf'
+      });
+      setShowJustifyModal(false);
+      setJustifyExplanation('');
+      triggerToast('¡Justificación enviada al profesor encargado! Aparece en su lista de revisión al instante.');
+    } catch (error) {
+      console.warn('No se pudo enviar la justificación:', error);
+      triggerToast('No se pudo enviar la justificación. Verifica tu matrícula activa e inténtalo de nuevo.');
+    }
   };
 
   const handleSendTaskSubmission = async (e: React.FormEvent) => {
@@ -229,21 +245,32 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       triggerToast('Por favor escribe el contenido de tu entrega.');
       return;
     }
-    await submitStudentTask({
-      studentId: student.uid || 'stu_demo_01',
-      studentName: student.displayName || 'Nardo Zorrilla',
-      courseId: selectedTaskForSubmit.courseId,
-      courseTitle: selectedTaskForSubmit.courseTitle,
-      topicId: selectedTaskForSubmit.id,
-      topicTitle: selectedTaskForSubmit.title,
-      submissionText: taskSubmissionText.trim(),
-      attachmentName: taskAttachmentName.trim() || 'Entrega_Practica_NardoZorrilla.pdf'
-    });
-    setShowTaskSubmitModal(false);
-    setTaskSubmissionText('');
-    setTaskAttachmentName('');
-    setSelectedTaskForSubmit(null);
-    triggerToast('¡Práctica enviada con éxito! Ya está disponible en la libreta de calificaciones del profesor.');
+    if (taskSubmissionPending.current) return;
+    taskSubmissionPending.current = true;
+    setIsSubmittingTask(true);
+    try {
+      await submitStudentTask({
+        studentId: student.uid,
+        studentName: student.displayName,
+        courseId: selectedTaskForSubmit.courseId,
+        courseTitle: selectedTaskForSubmit.courseTitle,
+        topicId: selectedTaskForSubmit.id,
+        topicTitle: selectedTaskForSubmit.title,
+        submissionText: taskSubmissionText.trim(),
+        ...(taskAttachmentName.trim() ? { attachmentName: taskAttachmentName.trim() } : {})
+      });
+      setShowTaskSubmitModal(false);
+      setTaskSubmissionText('');
+      setTaskAttachmentName('');
+      setSelectedTaskForSubmit(null);
+      triggerToast('¡Práctica enviada con éxito! Ya está disponible en la libreta de calificaciones del profesor.');
+    } catch (error) {
+      console.warn('No se pudo enviar la práctica:', error);
+      triggerToast('No se pudo enviar la práctica. Comprueba tu conexión e inténtalo de nuevo.');
+    } finally {
+      taskSubmissionPending.current = false;
+      setIsSubmittingTask(false);
+    }
   };
 
   // Profile Form State (Real user data only - zero fake placeholder values)
@@ -266,15 +293,21 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onloadend = () => {
+    reader.onload = async () => {
       const base64 = reader.result as string;
-      setProfileData(prev => ({ ...prev, avatarUrl: base64 }));
-      const updated: StudentProfile = { ...student, avatarUrl: base64 };
-      localStorage.setItem('pca_active_student', JSON.stringify(updated));
-      saveStudentProfile(updated).catch(() => {});
-      if (onUpdateStudent) onUpdateStudent(updated);
-      triggerToast('¡Foto de perfil actualizada con éxito!');
+      try {
+        await updateStudentProfile({ uid: student.uid, avatarUrl: base64 });
+        const updated: StudentProfile = { ...student, avatarUrl: base64 };
+        setProfileData(prev => ({ ...prev, avatarUrl: base64 }));
+        localStorage.setItem('pca_active_student', JSON.stringify(updated));
+        if (onUpdateStudent) onUpdateStudent(updated);
+        triggerToast('¡Foto de perfil actualizada con éxito!');
+      } catch (error) {
+        console.warn('No se pudo guardar la foto de perfil:', error);
+        triggerToast('No se pudo guardar la foto. Intenta con una imagen más pequeña.');
+      }
     };
+    reader.onerror = () => triggerToast('No se pudo leer la imagen seleccionada.');
     reader.readAsDataURL(file);
   };
 
@@ -321,7 +354,12 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const [topicGrades] = useState<Array<{ id: string; courseTitle: string; topicTitle: string; type: string; grade: number; date: string }>>(() => {
     try {
       const raw = localStorage.getItem(`pca_student_grades_${student.uid || student.email}`);
-      if (raw) return JSON.parse(raw);
+      if (raw) {
+        const grades = JSON.parse(raw);
+        if (Array.isArray(grades)) {
+          return grades.filter(g => g.type === 'Quiz de Unidad' && typeof g.grade === 'number' && Number.isFinite(g.grade));
+        }
+      }
     } catch (e) {}
     return [];
   });
@@ -384,33 +422,30 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
   const daysLeft = calculateDaysLeft();
 
-  // Dynamic courses catalog and student enrolled courses (Sanitizing legacy dummy slugs)
-  const allCatalogCourses = getAllCourses();
-  const sanitizedEnrolled = (student.enrolledCourses || []).filter(
-    (c: string) => c !== 'ingles-bilingue-hoteleria' && c !== 'full-stack-web-dev' && c !== 'ia-para-negocios' && c !== 'ai-masterclass-negocios'
+  // Dynamic courses catalog and student enrolled courses
+  const { courses: allCatalogCourses, error: catalogError } = useCourseCatalog();
+  const enrolledCatalogIds = new Set(
+    getEnrolledCurricula(student.enrolledCourses || [], allCatalogCourses, CURRICULA_DATABASE).map(course => course.id)
   );
-  const studentEnrolledCoursesList = allCatalogCourses.filter(c => 
-    sanitizedEnrolled.includes(c.id) || sanitizedEnrolled.includes(c.title)
-  );
+  const studentEnrolledCoursesList = allCatalogCourses.filter(c => enrolledCatalogIds.has(c.id));
   const activeEnrolledCourse = studentEnrolledCoursesList[0] || null;
   const primaryCourseTitle = activeEnrolledCourse ? activeEnrolledCourse.title : '';
+  const enrolledCourseKey = studentEnrolledCoursesList.map(course => course.id).sort().join('|');
 
   useEffect(() => {
-    if (!activeEnrolledCourse) {
-      setClassroomSession(null);
-      return;
-    }
-
-    const unsubClass = subscribeToClassroomSession((session) => {
-      setClassroomSession(session);
-      if (session.isLive) {
+    setClassroomSessions({});
+    if (!enrolledCourseKey) return;
+    return watchEnrolledClassrooms(
+      enrolledCourseKey.split('|'),
+      subscribeToClassroomSession,
+      (courseId, session) => setClassroomSessions(previous => ({ ...previous, [courseId]: session })),
+      session => {
+        setAlertCourseId(session.courseId);
         setShowLivePopupAlert(true);
-        notifyLiveClassStarted(session.courseTitle || activeEnrolledCourse.title, session.teacherName || 'Prof. Nardo Zorrilla');
-      }
-    }, activeEnrolledCourse.id);
-
-    return () => unsubClass();
-  }, [activeEnrolledCourse?.id]);
+        notifyLiveClassStarted(session.courseTitle || 'Curso', session.teacherName || 'Docente');
+      },
+    );
+  }, [enrolledCourseKey]);
 
   // Filter tasks to only show assignments for courses the student is actually enrolled in
   const enrolledCourseIds = new Set(studentEnrolledCoursesList.map(c => c.id).concat(studentEnrolledCoursesList.map(c => c.title)));
@@ -419,12 +454,10 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   );
 
   // Real student graded submissions & real average grade
-  const mySubmissions = liveSubmissions.filter(s => 
-    s.studentId === student.uid || 
-    s.studentName === student.displayName || 
-    (profileData.displayName && s.studentName === profileData.displayName)
+  const mySubmissions = liveSubmissions.filter(s => s.studentId === student.uid);
+  const studentGradedSubmissions = mySubmissions.filter(s =>
+    (s.status === 'graded' || s.status === 'needs_revision') && typeof s.grade === 'number'
   );
-  const studentGradedSubmissions = mySubmissions.filter(s => s.status === 'graded' && typeof s.grade === 'number');
 
   // Combined real evaluations: topic quizzes + graded submissions
   const allEvaluations = [
@@ -443,7 +476,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       topicTitle: s.topicTitle,
       type: 'Práctica con Docente',
       grade: s.grade || 0,
-      status: (s.grade || 0) >= 80 ? 'Aprobado' : 'Revisión',
+      status: s.status === 'graded' ? 'Aprobado' : 'Revisión',
       date: s.gradedAt || s.submittedAt
     }))
   ];
@@ -471,7 +504,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   ];
 
   // Handle Profile Save
-  const handleSaveProfile = () => {
+  const handleSaveProfile = async () => {
     const updated: StudentProfile = {
       ...student,
       displayName: profileData.displayName,
@@ -485,41 +518,57 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       emergencyPhone: profileData.emergencyPhone,
       emergencyRelation: profileData.emergencyRelation,
     };
-    localStorage.setItem('pca_active_student', JSON.stringify(updated));
-    saveStudentProfile(updated).catch(() => {});
-    if (onUpdateStudent) onUpdateStudent(updated);
-    setProfileData(prev => ({ ...prev, isEditing: false }));
-    triggerToast('¡Perfil de estudiante actualizado con éxito!');
+    try {
+      await updateStudentProfile({
+        uid: student.uid,
+        displayName: updated.displayName,
+        avatarUrl: updated.avatarUrl,
+        phone: updated.phone,
+        documentId: updated.documentId,
+        address: updated.address,
+        birthDate: updated.birthDate,
+        emergencyContact: updated.emergencyContact,
+        emergencyPhone: updated.emergencyPhone,
+        emergencyRelation: updated.emergencyRelation,
+      });
+      localStorage.setItem('pca_active_student', JSON.stringify(updated));
+      if (onUpdateStudent) onUpdateStudent(updated);
+      setProfileData(prev => ({ ...prev, isEditing: false }));
+      triggerToast('¡Perfil de estudiante actualizado con éxito!');
+    } catch (error) {
+      console.warn('No se pudo guardar el perfil:', error);
+      triggerToast('No se pudo guardar tu perfil. Comprueba tu conexión e inténtalo de nuevo.');
+    }
   };
 
   // Handle 1-Click Course Enrollment in Marketplace
-  const handleEnrollMarketplaceCourse = (course: Course) => {
-    const currentCourses = student.enrolledCourses || [];
-    if (currentCourses.includes(course.id) || currentCourses.includes(course.title)) {
+  const handleEnrollMarketplaceCourse = async (course: Course) => {
+    if (enrolledCatalogIds.has(course.id)) {
       triggerToast(`Ya estás matriculado en ${course.title}. Abriendo curso...`);
       setActiveMenu('cursos');
       return;
     }
-
-    const updated: StudentProfile = {
-      ...student,
-      enrolledCourses: [...currentCourses, course.title],
-    };
-    localStorage.setItem('pca_active_student', JSON.stringify(updated));
-    saveStudentProfile(updated).catch(() => {});
-    if (onUpdateStudent) onUpdateStudent(updated);
-
-    // Notify the instructor in real-time
-    createTeacherAnnouncement({
-      courseId: course.id,
-      courseTitle: course.title,
-      title: `🎉 ¡Nuevo Estudiante Matriculado: ${student.displayName}!`,
-      content: `El estudiante ${student.displayName} (${student.email}) se ha matriculado en tu curso "${course.title}". Ya puede acceder a tu temario y tareas asignadas.`,
-      priority: 'normal'
-    }).catch(() => {});
-
-    triggerToast(`¡Inscripción exitosa en ${course.title}! Se ha añadido a tus cursos y tu profesor ha sido notificado.`);
-    setActiveMenu('cursos');
+    if (auth.currentUser?.email?.trim().toLowerCase() !== 'puntacanaacademy.info@gmail.com') {
+      triggerToast('Las inscripciones están suspendidas mientras habilitamos la verificación segura de pagos y membresías.');
+      return;
+    }
+    if (!auth.currentUser) {
+      triggerToast('Inicia sesión para activar el acceso de prueba.');
+      return;
+    }
+    try {
+      await setDoc(doc(db, 'students', student.uid, 'course_access', course.id), {
+        active: true,
+        source: 'manual_test',
+        updatedAt: serverTimestamp(),
+        updatedBy: auth.currentUser.uid,
+      });
+      triggerToast(`Acceso de prueba activado para ${course.title}.`);
+      setActiveMenu('cursos');
+    } catch (error) {
+      console.warn('No se pudo activar la matrícula de prueba:', error);
+      triggerToast('No se pudo activar el acceso de prueba. Comprueba tu conexión o contacta con la academia.');
+    }
   };
 
   // Handle Add Payment Card
@@ -815,15 +864,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             {activeMenu === 'dashboard' && (
               <>
                 {/* Real-Time Live Broadcast Banner from Teacher (Requirement 15: Course-specific) */}
-                {classroomSession?.isLive && studentEnrolledCoursesList.some(c => 
-                  c.id === classroomSession.courseId || 
-                  c.slug === classroomSession.courseId ||
-                  c.title?.toLowerCase() === classroomSession.courseTitle?.toLowerCase() ||
-                  (classroomSession.courseTitle && c.title && (
-                    c.title.toLowerCase().includes(classroomSession.courseTitle.toLowerCase()) ||
-                    classroomSession.courseTitle.toLowerCase().includes(c.title.toLowerCase())
-                  ))
-                ) && (
+                {classroomSession?.isLive && studentEnrolledCoursesList.some(c => c.id === classroomSession.courseId) && (
 
                   <div className="p-3.5 rounded-2xl bg-gradient-to-r from-red-950/90 via-slate-900 to-cyan-950/90 border border-red-500/60 shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-pulse">
                     <div className="flex items-center gap-3">
@@ -843,7 +884,10 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                       </div>
                     </div>
                     <button
-                      onClick={() => onEnterClassroom(classroomSession.courseTitle || primaryCourseTitle)}
+                      onClick={() => {
+                        const course = studentEnrolledCoursesList.find(item => item.id === classroomSession.courseId);
+                        if (course) onEnterClassroom(course.title);
+                      }}
                       className="btn-gradient-cyan px-4 py-2 rounded-xl text-slate-950 font-black text-xs shadow-lg hover:scale-102 transition-all flex items-center justify-center gap-2 cursor-pointer shrink-0"
                     >
                       <Play className="w-3.5 h-3.5 fill-slate-950" />
@@ -1696,17 +1740,8 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {studentEnrolledCoursesList.map((course) => {
-                      const isCourseLive = Boolean(
-                        classroomSession?.isLive && (
-                          classroomSession.courseId === course.id || 
-                          classroomSession.courseId === course.slug ||
-                          classroomSession.courseTitle?.toLowerCase() === course.title?.toLowerCase() ||
-                          (classroomSession.courseTitle && course.title && (
-                            course.title.toLowerCase().includes(classroomSession.courseTitle.toLowerCase()) ||
-                            classroomSession.courseTitle.toLowerCase().includes(course.title.toLowerCase())
-                          ))
-                        )
-                      );
+                      const courseSession = classroomSessions[course.id];
+                      const isCourseLive = Boolean(courseSession?.isLive && courseSession.courseId === course.id);
 
 
                       return (
@@ -1800,7 +1835,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     <p className="text-xs text-slate-400">Inscríbete a nuevas especializaciones con tarifas y beneficios preferenciales para alumnos.</p>
                   </div>
                   <span className="bg-cyan-500/10 text-cyan-400 border border-cyan-500/30 text-[11px] font-bold px-3 py-1 rounded-full self-start sm:self-auto">
-                    Inscripción Rápida 1-Clic
+                    Acceso de prueba limitado
                   </span>
                 </div>
 
@@ -1822,11 +1857,12 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 </div>
 
                 {/* Courses Grid */}
+                {catalogError && <p role="alert" className="text-xs text-amber-300">{catalogError}</p>}
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
                   {allCatalogCourses
                     .filter(c => marketplaceCategory === 'Todos' || c.category === marketplaceCategory)
                     .map((course) => {
-                      const isEnrolled = student.enrolledCourses?.includes(course.id) || student.enrolledCourses?.includes(course.title);
+                      const isEnrolled = enrolledCatalogIds.has(course.id);
                       return (
                         <div 
                           key={course.id}
@@ -1862,8 +1898,8 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
                             <div className="pt-3 border-t border-slate-800 flex items-center justify-between gap-2">
                               <div>
-                                <span className="text-[10px] text-slate-500 block">Cuota mensual</span>
-                                <span className="text-sm font-black text-cyan-300">{course.priceMonthly || '$39 USD'}</span>
+                                <span className="text-[10px] text-slate-500 block">{getCoursePriceDisplay(course).label}</span>
+                                <span className="text-sm font-black text-cyan-300">{getCoursePriceDisplay(course).value}</span>
                               </div>
 
                               <div className="flex items-center gap-1.5">
@@ -1978,9 +2014,9 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                             <td className="p-3 text-right font-black text-emerald-400">{sub.grade} / 100</td>
                             <td className="p-3 text-center">
                               <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                (sub.grade || 0) >= 80 ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'
+                                sub.status === 'graded' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'
                               }`}>
-                                {(sub.grade || 0) >= 80 ? 'Aprobado' : 'Revisión'}
+                                {sub.status === 'graded' ? 'Aprobado' : 'Revisión'}
                               </span>
                             </td>
                           </tr>
@@ -3181,6 +3217,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               </div>
               <button
                 type="button"
+                disabled={isSubmittingTask}
                 onClick={() => {
                   setShowTaskSubmitModal(false);
                   setSelectedTaskForSubmit(null);
@@ -3216,7 +3253,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               </div>
 
               <div>
-                <label className="text-[10px] font-bold text-slate-300 block mb-1">Archivo Adjunto o Nombre de Documento (Opcional)</label>
+                <label className="text-[10px] font-bold text-slate-300 block mb-1">Nombre de documento de referencia (opcional; no se adjunta el archivo)</label>
                 <input
                   type="text"
                   value={taskAttachmentName}
@@ -3230,6 +3267,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
               <button
                 type="button"
+                disabled={isSubmittingTask}
                 onClick={() => {
                   setShowTaskSubmitModal(false);
                   setSelectedTaskForSubmit(null);
@@ -3240,9 +3278,10 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               </button>
               <button
                 type="submit"
+                disabled={isSubmittingTask}
                 className="btn-gradient-cyan px-4 py-1.5 rounded-lg text-xs font-black text-slate-950 cursor-pointer shadow-md hover:scale-102 transition-all"
               >
-                Enviar Entrega al Profesor
+                {isSubmittingTask ? 'Enviando...' : 'Enviar Entrega al Profesor'}
               </button>
             </div>
           </form>
@@ -3315,15 +3354,8 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       )}
 
       {/* Floating Live Alert Popup for Enrolled Student */}
-      {classroomSession?.isLive && showLivePopupAlert && studentEnrolledCoursesList.some(c => 
-        c.id === classroomSession.courseId || 
-        c.slug === classroomSession.courseId ||
-        c.title?.toLowerCase() === classroomSession.courseTitle?.toLowerCase() ||
-        (classroomSession.courseTitle && c.title && (
-          c.title.toLowerCase().includes(classroomSession.courseTitle.toLowerCase()) ||
-          classroomSession.courseTitle.toLowerCase().includes(c.title.toLowerCase())
-        ))
-      ) && (
+      {alertCourseId && classroomSessions[alertCourseId]?.isLive && showLivePopupAlert &&
+        studentEnrolledCoursesList.some(c => c.id === alertCourseId) && (
         <div className="fixed bottom-6 right-6 z-50 max-w-sm w-full bg-[#030914] border-2 border-red-500 rounded-2xl p-4 shadow-2xl text-white shadow-red-500/30 animate-fadeIn">
           <div className="flex items-start justify-between gap-3 mb-2">
             <div className="flex items-center gap-2">
@@ -3345,14 +3377,14 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
           </div>
 
           <h4 className="text-sm font-bold text-white leading-tight">
-            ¡{classroomSession.teacherName} está transmitiendo en vivo!
+            ¡{classroomSessions[alertCourseId].teacherName} está transmitiendo en vivo!
           </h4>
           <p className="text-xs text-cyan-300 mt-1 font-semibold line-clamp-1">
-            {classroomSession.courseTitle}
+            {classroomSessions[alertCourseId].courseTitle}
           </p>
-          {classroomSession.topicTitle && (
+          {classroomSessions[alertCourseId].topicTitle && (
             <p className="text-[11px] text-slate-400 mt-0.5 line-clamp-1">
-              Tema: {classroomSession.topicTitle}
+              Tema: {classroomSessions[alertCourseId].topicTitle}
             </p>
           )}
 
@@ -3360,7 +3392,8 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             <button
               onClick={() => {
                 setShowLivePopupAlert(false);
-                onEnterClassroom(classroomSession.courseTitle || primaryCourseTitle);
+                const course = studentEnrolledCoursesList.find(item => item.id === alertCourseId);
+                if (course) onEnterClassroom(course.title);
               }}
               className="w-full py-2 px-3 rounded-xl bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 text-white font-bold text-xs shadow-lg shadow-red-600/30 transition-all flex items-center justify-center gap-2 cursor-pointer"
             >

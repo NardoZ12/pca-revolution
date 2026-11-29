@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { HeroSection } from './components/HeroSection.tsx';
 import { PricingView } from './components/PricingView.tsx';
@@ -27,23 +27,37 @@ import { PaymentGatewayModal } from './components/PaymentGatewayModal.tsx';
 import { StudentDashboard } from './components/StudentDashboard.tsx';
 import { VirtualClassroom } from './components/VirtualClassroom.tsx';
 import { CourseCurriculumPlayer } from './components/CourseCurriculumPlayer.tsx';
-import { Course, COURSES_LIST, getAllCourses } from './data/coursesData.ts';
-import { StudentProfile, auth, fbSignOut } from './lib/firebase.ts';
+import { LoadingScreen } from './components/LoadingScreen.tsx';
+import { Course, COURSES_LIST, getAllCourses, useCourseCatalog } from './data/coursesData.ts';
+import { StudentProfile, auth, fbSignOut, onAuthStateChanged, getStudentProfile, getInstructorProfileFromFirestore } from './lib/firebase.ts';
+import { subscribeToVerifiedCourseAccess } from './lib/verifiedCourseAccess.ts';
+import { isFeatureEnabled } from './lib/featureFlags.ts';
 import { Layers, GraduationCap, CreditCard, LogIn, ChevronDown } from 'lucide-react';
 import { TeacherLandingPage } from './components/teacher/TeacherLandingPage.tsx';
 import { TeacherDashboard } from './components/teacher/TeacherDashboard.tsx';
 import { TeacherAuthModal } from './components/teacher/TeacherAuthModal.tsx';
 import { InstructorProfile } from './types/instructor.ts';
 import { getStoredInstructor } from './data/instructorData.ts';
+import { hasEnrolledClassroom } from './lib/enrolledClassrooms.ts';
 
 type ActivePage = 'home' | 'courses' | 'about' | 'contact' | 'faq' | 'privacy' | 'terms' | 'careers' | 'help' | 'dashboard' | 'classroom' | 'curriculum';
+
+const verifiedEnrollmentsEnabled = isFeatureEnabled(import.meta.env.VITE_ENABLE_VERIFIED_ENROLLMENTS);
 
 export default function App() {
   const navigate = useNavigate();
   const location = useLocation();
+  const { courses: catalogCourses } = useCourseCatalog();
   const [currentPage, setCurrentPage] = useState<ActivePage>('home');
   const [showPricing, setShowPricing] = useState(false);
   const [activeStudent, setActiveStudent] = useState<StudentProfile | null>(null);
+  const [studentSessionStatus, setStudentSessionStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [verifiedEnrollments, setVerifiedEnrollments] = useState<{
+    uid: string;
+    status: 'loading' | 'ready' | 'error';
+    courseIds: string[];
+  } | null>(null);
+  const studentAuthRevision = useRef(0);
   
   const [paymentGatewayState, setPaymentGatewayState] = useState<{
     isOpen: boolean;
@@ -66,45 +80,99 @@ export default function App() {
   const [portalMode, setPortalMode] = useState<'student' | 'instructor'>(() => {
     return (localStorage.getItem('pca_portal_mode') as 'student' | 'instructor') || 'student';
   });
-  const [activeInstructor, setActiveInstructor] = useState<InstructorProfile | null>(() => {
-    try {
-      const saved = localStorage.getItem('pca_active_instructor');
-      if (saved) return JSON.parse(saved);
-    } catch (e) {}
-    return null;
-  });
+  const [activeInstructor, setActiveInstructor] = useState<InstructorProfile | null>(null);
   const [teacherView, setTeacherView] = useState<'landing' | 'dashboard'>('landing');
   const [teacherAuthModalState, setTeacherAuthModalState] = useState<{
     isOpen: boolean;
     mode: 'signin' | 'signup';
   }>({ isOpen: false, mode: 'signup' });
 
-  // Load stored student session on start and purge any legacy mock courses
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem('pca_active_student');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed && Array.isArray(parsed.enrolledCourses)) {
-          parsed.enrolledCourses = parsed.enrolledCourses.filter(
-            (c: string) => 
-              c !== 'ingles-bilingue-hoteleria' && 
-              c !== 'full-stack-web-dev' && 
-              c !== 'ia-para-negocios' && 
-              c !== 'ai-masterclass-negocios'
-          );
-          if (parsed.averageGrade === 95 || parsed.averageGrade === 96 || parsed.averageGrade === 98) {
-            parsed.averageGrade = 0;
-          }
-          parsed.completedLessons = [];
-          parsed.completedExams = 0;
-          localStorage.setItem('pca_active_student', JSON.stringify(parsed));
-        }
-        setActiveStudent(parsed);
+    let active = true;
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      const currentRequest = ++studentAuthRevision.current;
+      setActiveStudent(null);
+      setVerifiedEnrollments(null);
+      if (!user) {
+        setStudentSessionStatus('ready');
+        return;
       }
-    } catch (e) {
-      console.warn('Could not parse local student profile:', e);
+
+      setStudentSessionStatus('loading');
+      getStudentProfile(user.uid).then((profile) => {
+        if (!active || currentRequest !== studentAuthRevision.current) return;
+        if (profile && (profile.uid !== user.uid ||
+            (!verifiedEnrollmentsEnabled && !Array.isArray(profile.enrolledCourses)))) {
+          throw new Error('El perfil de estudiante no coincide con la cuenta autenticada.');
+        }
+        setActiveStudent((current) => current?.uid === user.uid ? current : profile);
+        setStudentSessionStatus('ready');
+      }).catch((error) => {
+        if (!active || currentRequest !== studentAuthRevision.current) return;
+        console.warn('No se pudo restaurar la sesión del estudiante:', error);
+        setStudentSessionStatus('error');
+      });
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    const uid = activeStudent?.uid;
+    if (!verifiedEnrollmentsEnabled || !uid) return;
+    let active = true;
+    setVerifiedEnrollments({ uid, status: 'loading', courseIds: [] });
+    try {
+      const unsubscribe = subscribeToVerifiedCourseAccess(uid, courseIds => {
+        if (active) setVerifiedEnrollments({ uid, status: 'ready', courseIds });
+      }, error => {
+        console.warn('No se pudieron verificar las matrículas:', error);
+        if (active) setVerifiedEnrollments({ uid, status: 'error', courseIds: [] });
+      });
+      return () => {
+        active = false;
+        unsubscribe();
+      };
+    } catch (error) {
+      console.warn('No se pudieron verificar las matrículas:', error);
+      setVerifiedEnrollments({ uid, status: 'error', courseIds: [] });
+      return () => { active = false; };
     }
+  }, [activeStudent?.uid]);
+
+  useEffect(() => {
+    let active = true;
+    let requestId = 0;
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      const currentRequest = ++requestId;
+      setActiveInstructor(null);
+      if (!user?.email) return;
+      const email = user.email;
+
+      const restoreInstructor = async () => {
+        try {
+          const saved = localStorage.getItem('pca_active_instructor');
+          if (!saved) return;
+          const instructor: InstructorProfile = JSON.parse(saved);
+          if (instructor.uid !== user.uid ||
+              instructor.email?.trim().toLowerCase() !== email.trim().toLowerCase()) return;
+
+          const profile = await getInstructorProfileFromFirestore(email);
+          if (active && currentRequest === requestId && profile?.uid === user.uid && profile.isVerified) {
+            setActiveInstructor(instructor);
+          }
+        } catch (error) {
+          console.warn('No se pudo restaurar la sesión docente:', error);
+        }
+      };
+      void restoreInstructor();
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, []);
 
   const pageToPathMap: Record<ActivePage, string> = {
@@ -204,6 +272,13 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [location.pathname, activeInstructor]);
 
+  useEffect(() => {
+    const path = location.pathname.toLowerCase();
+    if (!path.startsWith('/cursos/')) return;
+    const courseId = decodeURIComponent(path.split('/')[2] || '');
+    setSelectedCourse(catalogCourses.find(course => course.id === courseId || course.slug === courseId) || null);
+  }, [location.pathname, catalogCourses]);
+
   const navigateTo = (page: ActivePage, updateHistory = true) => {
     setSelectedCourse(null);
     setCurrentPage(page);
@@ -216,10 +291,7 @@ export default function App() {
   };
 
   const openPaymentGateway = (targetItem?: string | null) => {
-    setPaymentGatewayState({
-      isOpen: true,
-      target: targetItem || 'Prueba 12 Días',
-    });
+    setPaymentGatewayState({ isOpen: true, target: targetItem || null });
   };
 
   const openSignUpModal = (targetItem?: string | null, email?: string) => {
@@ -241,7 +313,14 @@ export default function App() {
   };
 
   const handleStudentAuthSuccess = (student: StudentProfile) => {
+    if (auth.currentUser?.uid !== student.uid) {
+      console.warn('La sesión de Firebase no coincide con el perfil del estudiante.');
+      alert('No se pudo verificar tu sesión. Inicia sesión de nuevo.');
+      return;
+    }
+    studentAuthRevision.current++;
     setActiveStudent(student);
+    setStudentSessionStatus('ready');
     setPaymentGatewayState({ isOpen: false, target: null });
     setAuthModalState({ isOpen: false, mode: 'signin', target: null });
     setShowPricing(false);
@@ -255,8 +334,14 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleLogout = () => {
-    fbSignOut(auth).catch(() => {});
+  const handleLogout = async () => {
+    try {
+      await fbSignOut(auth);
+    } catch (error) {
+      console.warn('No se pudo cerrar la sesión de Firebase:', error);
+      alert('No se pudo cerrar la sesión. Comprueba tu conexión e inténtalo de nuevo.');
+      return;
+    }
     localStorage.removeItem('pca_active_student');
     setActiveStudent(null);
     navigateTo('home');
@@ -286,7 +371,14 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleTeacherLogout = () => {
+  const handleTeacherLogout = async () => {
+    try {
+      await fbSignOut(auth);
+    } catch (error) {
+      console.warn('No se pudo cerrar la sesión docente de Firebase:', error);
+      alert('No se pudo cerrar la sesión. Comprueba tu conexión e inténtalo de nuevo.');
+      return;
+    }
     localStorage.removeItem('pca_active_instructor');
     setActiveInstructor(null);
     setTeacherView('landing');
@@ -301,25 +393,9 @@ export default function App() {
   }, []);
 
 
-  // Default fallback student if user opens dashboard without prior session
-  const currentOrFallbackStudent: StudentProfile = activeStudent || {
-    uid: 'stu_demo_01',
-    email: 'estudiante@puntacanaacademy.com',
-    displayName: 'Estudiante',
-    role: 'student',
-    plan: 'free_trial',
-    trialStartDate: new Date().toISOString(),
-    trialExpiresAt: new Date(Date.now() + 12 * 24 * 60 * 60 * 1000).toISOString(),
-    enrolledCourses: [],
-    attendanceRate: 100,
-    averageGrade: 0,
-    completedLessons: [],
-    completedExams: 0,
-  };
-
   // 0. TEACHER PORTAL / INSTRUCTORS HUB (Dedicated experience for teachers and creators)
   if (portalMode === 'instructor') {
-    if (teacherView === 'dashboard') {
+    if (teacherView === 'dashboard' && activeInstructor) {
       return (
         <>
           <TeacherDashboard
@@ -366,12 +442,73 @@ export default function App() {
     );
   }
 
+  const enrollmentStatus = !verifiedEnrollmentsEnabled || !activeStudent
+    ? 'ready'
+    : verifiedEnrollments?.uid === activeStudent.uid ? verifiedEnrollments.status : 'loading';
+  const displayedStudent = !verifiedEnrollmentsEnabled
+    ? activeStudent
+    : activeStudent && verifiedEnrollments?.uid === activeStudent.uid && verifiedEnrollments.status === 'ready'
+      ? { ...activeStudent, enrolledCourses: verifiedEnrollments.courseIds }
+      : null;
+
+  if ((currentPage === 'classroom' || currentPage === 'curriculum' || currentPage === 'dashboard') &&
+      (!displayedStudent || studentSessionStatus !== 'ready')) {
+    if (studentSessionStatus === 'loading' || enrollmentStatus === 'loading') {
+      return <LoadingScreen message="Comprobando tu sesión y tus cursos..." />;
+    }
+    return (
+      <div className="min-h-screen bg-[#020713] text-white flex items-center justify-center p-6">
+        <div className="max-w-md text-center space-y-4">
+          {studentSessionStatus === 'error' || enrollmentStatus === 'error' ? (
+            <>
+              <p>No se pudo verificar tu perfil o tus matrículas. Comprueba tu conexión e inténtalo de nuevo.</p>
+              <button onClick={() => window.location.reload()} className="btn-gradient-cyan px-4 py-2 rounded-xl text-slate-950 font-bold">
+                Reintentar
+              </button>
+            </>
+          ) : (
+            <>
+              <p>Inicia sesión para acceder a tu cuenta de estudiante.</p>
+              <button onClick={openLoginModal} className="btn-gradient-cyan px-4 py-2 rounded-xl text-slate-950 font-bold">
+                Iniciar sesión
+              </button>
+              <button onClick={() => navigateTo('home')} className="block mx-auto text-cyan-400">
+                Volver al inicio
+              </button>
+            </>
+          )}
+        </div>
+        <AuthModal
+          isOpen={authModalState.isOpen}
+          initialMode={authModalState.mode}
+          initialEmail={authModalState.initialEmail}
+          targetPlanOrCourse={authModalState.target}
+          onClose={() => setAuthModalState({ isOpen: false, mode: 'signin', target: null })}
+          onSuccess={handleStudentAuthSuccess}
+        />
+      </div>
+    );
+  }
+
   // 1. VIRTUAL CLASSROOM (Aula Virtual estilo Schoola con video, chat y temario)
-  if (currentPage === 'classroom') {
+  if (currentPage === 'classroom' && displayedStudent) {
+    if (verifiedEnrollmentsEnabled &&
+        !hasEnrolledClassroom(activeClassroomCourse, displayedStudent.enrolledCourses, catalogCourses)) {
+      return (
+        <div className="min-h-screen bg-[#020713] text-white flex items-center justify-center p-6">
+          <div className="max-w-md text-center space-y-4">
+            <p>No tienes acceso activo a esta clase.</p>
+            <button onClick={() => setCurrentPage('dashboard')} className="btn-gradient-cyan px-4 py-2 rounded-xl text-slate-950 font-bold">
+              Volver al panel
+            </button>
+          </div>
+        </div>
+      );
+    }
     return (
       <VirtualClassroom
         courseTitle={activeClassroomCourse}
-        student={currentOrFallbackStudent}
+        student={displayedStudent}
         onBackToDashboard={() => {
           setCurrentPage('dashboard');
           window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -381,12 +518,12 @@ export default function App() {
   }
 
   // 2. DEDICATED COURSE CURRICULUM & AUTO-LEARNING PLAYER (Unidades, Temas, Diapositivas, Videos, Quizzes y Prácticas)
-  if (currentPage === 'curriculum') {
+  if (currentPage === 'curriculum' && displayedStudent) {
     return (
       <CourseCurriculumPlayer
         courseId={activeCurriculumCourseId}
         courseTitle={activeCurriculumCourseTitle}
-        student={currentOrFallbackStudent}
+        student={displayedStudent}
         onBackToDashboard={() => {
           setCurrentPage('dashboard');
           window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -396,25 +533,15 @@ export default function App() {
           setCurrentPage('classroom');
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
-        onProgressUpdated={(newPercentage) => {
-          if (activeStudent) {
-            const updated = {
-              ...activeStudent,
-              averageGrade: Math.max(activeStudent.averageGrade || 90, 95)
-            };
-            setActiveStudent(updated);
-            localStorage.setItem('pca_active_student', JSON.stringify(updated));
-          }
-        }}
       />
     );
   }
 
   // 3. STUDENT DASHBOARD (Fiel a image_53bfb756.png con métricas, calendario y accesos)
-  if (currentPage === 'dashboard') {
+  if (currentPage === 'dashboard' && displayedStudent) {
     return (
       <StudentDashboard
-        student={currentOrFallbackStudent}
+        student={displayedStudent}
         onEnterClassroom={handleEnterClassroom}
         onLogout={handleLogout}
         onBackToHome={() => {
@@ -427,8 +554,8 @@ export default function App() {
           localStorage.setItem('pca_active_student', JSON.stringify(updated));
         }}
         onOpenCurriculum={(cId, cTitle) => {
-          if (cId) setActiveCurriculumCourseId(cId);
-          if (cTitle) setActiveCurriculumCourseTitle(cTitle);
+          setActiveCurriculumCourseId(cId);
+          setActiveCurriculumCourseTitle(cTitle);
           setCurrentPage('curriculum');
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
@@ -456,7 +583,7 @@ export default function App() {
             navigate(`/cursos/${course.slug || course.id}`);
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
-          allCourses={getAllCourses()}
+          allCourses={catalogCourses}
         />
 
         {showPricing && (

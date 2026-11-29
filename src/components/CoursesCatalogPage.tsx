@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Course, getAllCourses } from '../data/coursesData.ts';
+import { Course, getCoursePriceDisplay, useCourseCatalog } from '../data/coursesData.ts';
 import { Logo } from './Logo.tsx';
 import { Footer } from './Footer.tsx';
 import { 
@@ -38,7 +38,7 @@ export const CoursesCatalogPage: React.FC<CoursesCatalogPageProps> = ({
 
   const categories = ['Todos', 'Idiomas', 'Tecnología', 'Turismo y Hotelería', 'Inteligencia Artificial', 'Liderazgo'];
 
-  const allCourses = getAllCourses();
+  const { courses: allCourses, error } = useCourseCatalog();
   const filteredCourses = allCourses.filter((c) => {
     const matchesCat = selectedCategory === 'Todos' || c.category === selectedCategory;
     const matchesSearch =
@@ -99,6 +99,7 @@ export const CoursesCatalogPage: React.FC<CoursesCatalogPageProps> = ({
           <p className="text-slate-300 text-xs sm:text-sm md:text-base leading-relaxed max-w-2xl mx-auto">
             Explora todos nuestros programas con certificación oficial avalada. Modalidad presencial en nuestra sede de Friusa (Plaza Doña Bélgica) y campus virtual interactivo.
           </p>
+          <p className="mt-3 text-xs text-amber-300">Las compras, inscripciones y activaciones de membresía están temporalmente suspendidas.</p>
         </div>
       </div>
 
@@ -135,6 +136,7 @@ export const CoursesCatalogPage: React.FC<CoursesCatalogPageProps> = ({
           </div>
         </div>
 
+        {error && <p role="alert" className="mb-6 text-sm text-amber-300">{error}</p>}
         {/* All Courses Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-16">
           {filteredCourses.map((course) => (
@@ -184,7 +186,7 @@ export const CoursesCatalogPage: React.FC<CoursesCatalogPageProps> = ({
                 </p>
 
                 <div className="space-y-1.5 mb-5 pt-2 border-t border-cyan-950/40">
-                  {course.highlights.slice(0, 2).map((h, i) => (
+                  {(Array.isArray(course.highlights) ? course.highlights : []).slice(0, 2).map((h, i) => (
                     <div key={i} className="flex items-center gap-2 text-xs text-slate-300">
                       <Check className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
                       <span className="truncate">{h}</span>
@@ -202,15 +204,15 @@ export const CoursesCatalogPage: React.FC<CoursesCatalogPageProps> = ({
                   </div>
                   <div className="flex items-center gap-1 font-semibold text-white bg-cyan-950/50 px-2.5 py-0.5 rounded-md border border-cyan-500/20">
                     <span className="text-cyan-300 text-[11px]">Modalidad</span>
-                    <span>Híbrida</span>
+                    <span>{course.modality}</span>
                   </div>
                 </div>
 
                 {/* Price & Gold Button: Gratis con Pro Caribe */}
                 <div className="p-2.5 rounded-xl bg-slate-900/80 border border-amber-500/20 space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-[10px] uppercase font-bold text-slate-400">Precio Individual:</span>
-                    <span className="text-sm font-black text-cyan-300">$79.99 USD</span>
+                    <span className="text-[10px] uppercase font-bold text-slate-400">{getCoursePriceDisplay(course).label}:</span>
+                    <span className="text-sm font-black text-cyan-300">{getCoursePriceDisplay(course).value}</span>
                   </div>
                   
                   <button
@@ -220,10 +222,10 @@ export const CoursesCatalogPage: React.FC<CoursesCatalogPageProps> = ({
                       onOpenPricing();
                     }}
                     className="w-full py-2 px-3 rounded-lg bg-gradient-to-r from-amber-300 via-yellow-400 to-amber-500 hover:from-amber-400 hover:to-amber-600 text-slate-950 text-xs font-black uppercase tracking-wider shadow-md shadow-amber-500/20 flex items-center justify-center gap-1.5 transition-all cursor-pointer border border-amber-200"
-                    title="Totalmente gratis con tu membresía activa del Plan Pro Caribe"
+                    title="Consultar la membresía Pro Caribe"
                   >
                     <Sparkles className="w-3.5 h-3.5 text-slate-950 fill-slate-950" />
-                    <span>Gratis con Pro Caribe</span>
+                    <span>Consultar Pro Caribe</span>
                   </button>
                 </div>
 

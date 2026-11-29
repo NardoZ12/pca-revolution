@@ -13,9 +13,32 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;0,800;0,900;1,700&display=swap" rel="stylesheet">
+    <style>
+      .startup-loading { min-height: 100vh; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 20px; background: #020713; color: #e2e8f0; font: 600 14px sans-serif; text-align: center; }
+      .startup-loading img { width: 80px; height: 80px; border-radius: 50%; border: 1px solid #22d3ee66; }
+      .startup-spinner { width: 28px; height: 28px; border: 4px solid #164e63; border-top-color: #22d3ee; border-radius: 50%; }
+      @media (prefers-reduced-motion: no-preference) { .startup-spinner { animation: startup-spin 1s linear infinite; } }
+      @keyframes startup-spin { to { transform: rotate(360deg); } }
+    </style>
+    <script>
+      window.addEventListener('error', function (event) {
+        if (!(event.target instanceof HTMLScriptElement) || event.target.type !== 'module') return;
+        var message = document.getElementById('startup-message');
+        var spinner = document.getElementById('startup-spinner');
+        if (message) message.textContent = 'No se pudo cargar la aplicación. Comprueba tu conexión y recarga la página.';
+        if (spinner) spinner.hidden = true;
+      }, true);
+    </script>
   </head>
   <body class="bg-[#020713] text-white antialiased selection:bg-cyan-500/30 selection:text-white font-sans overflow-x-hidden">
-    <div id="root"></div>
+    <div id="root">
+      <div class="startup-loading" role="status" aria-live="polite">
+        <img src="/assets/aistudio/logo_7f87d68b.png" alt="Punta Cana Academy" />
+        <div id="startup-spinner" class="startup-spinner" aria-hidden="true"></div>
+        <p id="startup-message">Cargando Punta Cana Academy...</p>
+        <noscript>Para acceder a la aplicación, activa JavaScript en tu navegador.</noscript>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

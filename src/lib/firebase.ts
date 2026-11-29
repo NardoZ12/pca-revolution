@@ -6,6 +6,7 @@ import {
   signInWithEmailAndPassword, 
   createUserWithEmailAndPassword,
   sendPasswordResetEmail,
+  sendEmailVerification,
   signOut as fbSignOut,
   onAuthStateChanged,
   User as FirebaseUser
@@ -17,12 +18,19 @@ import {
   getDoc, 
   updateDoc, 
   collection, 
-  serverTimestamp 
+  serverTimestamp
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { resolveFirebaseConfig } from './firebaseConfig';
 
 // Initialize Firebase App
-const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
+declare const __PCA_VERCEL_PREVIEW__: boolean;
+const selectedConfig = resolveFirebaseConfig(
+  firebaseConfig,
+  import.meta.env?.VITE_FIREBASE_CONFIG_JSON,
+  typeof __PCA_VERCEL_PREVIEW__ !== 'undefined' && __PCA_VERCEL_PREVIEW__,
+);
+const app = !getApps().length ? initializeApp(selectedConfig) : getApp();
 
 export const auth = getAuth(app);
 export const db = getFirestore(app);
@@ -53,94 +61,39 @@ export interface StudentProfile {
   lastLogin?: any;
 }
 
-export const saveStudentProfile = async (profile: Partial<StudentProfile> & { uid: string }): Promise<void> => {
-  try {
-    const userRef = doc(db, 'students', profile.uid);
-    const writePromises = [
-      setDoc(userRef, {
-        ...profile,
-        lastLogin: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      }, { merge: true })
-    ];
+type EditableStudentProfile = Pick<StudentProfile, 'uid'> & Partial<Pick<StudentProfile,
+  'displayName' | 'avatarUrl' | 'phone' | 'documentId' | 'address' | 'birthDate' |
+  'emergencyContact' | 'emergencyPhone' | 'emergencyRelation'
+>>;
 
-    if (profile.email) {
-      const safeDocId = profile.email.trim().toLowerCase().replace(/[^a-z0-9]/g, '_');
-      if (safeDocId !== profile.uid) {
-        const emailRef = doc(db, 'students', safeDocId);
-        writePromises.push(
-          setDoc(emailRef, {
-            ...profile,
-            lastLogin: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          }, { merge: true })
-        );
-      }
-    }
-
-    await Promise.race([
-      Promise.all(writePromises),
-      new Promise((resolve) => setTimeout(resolve, 2000))
-    ]);
-  } catch (err) {
-    console.warn('Firestore write warning:', err);
+export const updateStudentProfile = async (profile: EditableStudentProfile): Promise<void> => {
+  if (!auth.currentUser || auth.currentUser.uid !== profile.uid) {
+    throw new Error('La sesión no coincide con el perfil que se intenta actualizar.');
   }
+  const { uid, displayName, avatarUrl, phone, documentId, address, birthDate,
+    emergencyContact, emergencyPhone, emergencyRelation } = profile;
+  const data = Object.fromEntries(
+    Object.entries({
+      displayName, avatarUrl, phone, documentId, address, birthDate,
+      emergencyContact, emergencyPhone, emergencyRelation,
+    }).filter(([, value]) => value !== undefined)
+  );
+  await updateDoc(doc(db, 'students', uid), { ...data, updatedAt: serverTimestamp() });
 };
 
-export const MELAD_PRECONFIGURED_PROFILE: StudentProfile = {
-  uid: 'stu_melad_philemond',
-  email: 'meladphilemond@gmail.com',
-  displayName: 'Melad Philemond',
-  role: 'student',
-  plan: 'anual', // Matrícula y pago confirmado
-  trialStartDate: new Date('2025-01-01').toISOString(),
-  trialExpiresAt: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
-  enrolledCourses: [
-    'turismo-hospitalidad-lujo',
-    'gestion-hoteleria-lujo',
-    'ingles-bilingue-hoteleria',
-    'programacion-web-fullstack',
-    'marketing-digital-turistico'
-  ],
-  attendanceRate: 100,
-  averageGrade: 98,
-  completedLessons: ['intro-turismo-1', 'hoteleria-luxury-suite', 'guest-relations-mastery'],
-  completedExams: 3,
-  phone: '+1 (829) 555-0199'
+export const saveStudentProfile = async (profile: Partial<StudentProfile> & { uid: string }): Promise<void> => {
+  const data = Object.fromEntries(
+    Object.entries(profile).filter(([, value]) => value !== undefined)
+  );
+  await setDoc(doc(db, 'students', profile.uid), {
+    ...data,
+    updatedAt: serverTimestamp(),
+  }, { merge: true });
 };
 
 export const getStudentProfile = async (uid: string): Promise<StudentProfile | null> => {
-  if (uid === 'stu_melad_philemond') {
-    return MELAD_PRECONFIGURED_PROFILE;
-  }
-  try {
-    const userRef = doc(db, 'students', uid);
-    const snap = await getDoc(userRef);
-    if (snap.exists()) {
-      return snap.data() as StudentProfile;
-    }
-  } catch (err) {
-    console.warn('Firestore read error:', err);
-  }
-  return null;
-};
-
-export const getStudentProfileByEmail = async (email: string): Promise<StudentProfile | null> => {
-  const cleanEmail = email.trim().toLowerCase();
-  if (cleanEmail === 'meladphilemond@gmail.com') {
-    return MELAD_PRECONFIGURED_PROFILE;
-  }
-  try {
-    const safeDocId = cleanEmail.replace(/[^a-z0-9]/g, '_');
-    const userRef = doc(db, 'students', safeDocId);
-    const snap = await getDoc(userRef);
-    if (snap.exists()) {
-      return snap.data() as StudentProfile;
-    }
-  } catch (err) {
-    console.warn('Firestore read by email error:', err);
-  }
-  return null;
+  const snap = await getDoc(doc(db, 'students', uid));
+  return snap.exists() ? snap.data() as StudentProfile : null;
 };
 
 // ==========================================
@@ -165,35 +118,25 @@ export interface StoredTeacherAccount {
 }
 
 export const saveInstructorProfileToFirestore = async (profile: StoredTeacherAccount): Promise<void> => {
-  try {
-    const safeDocId = profile.email.toLowerCase().replace(/[^a-z0-9]/g, '_');
-    const teacherRef = doc(db, 'teachers', safeDocId);
-    await Promise.race([
-      setDoc(teacherRef, {
-        ...profile,
-        email: profile.email.toLowerCase(),
-        updatedAt: serverTimestamp(),
-      }, { merge: true }),
-      new Promise((resolve) => setTimeout(resolve, 2000))
-    ]);
-  } catch (err) {
-    console.warn('Firestore saveInstructorProfile warning:', err);
-  }
+  const safeDocId = profile.email.trim().toLowerCase().replace(/[^a-z0-9]/g, '_');
+  const teacherRef = doc(db, 'teachers', safeDocId);
+  await setDoc(teacherRef, {
+    ...profile,
+    email: profile.email.trim().toLowerCase(),
+    updatedAt: serverTimestamp(),
+  }, { merge: true });
 };
 
 export const getInstructorProfileFromFirestore = async (email: string): Promise<StoredTeacherAccount | null> => {
-  try {
-    const cleanEmail = email.trim().toLowerCase();
-    const safeDocId = cleanEmail.replace(/[^a-z0-9]/g, '_');
-    const teacherRef = doc(db, 'teachers', safeDocId);
-    const snap = await getDoc(teacherRef);
-    if (snap.exists()) {
-      return snap.data() as StoredTeacherAccount;
-    }
-  } catch (err) {
-    console.warn('Firestore getInstructorProfile warning:', err);
+  const cleanEmail = email.trim().toLowerCase();
+  const safeDocId = cleanEmail.replace(/[^a-z0-9]/g, '_');
+  const snap = await getDoc(doc(db, 'teachers', safeDocId));
+  if (!snap.exists()) return null;
+  const profile = snap.data() as StoredTeacherAccount;
+  if (profile.email?.trim().toLowerCase() !== cleanEmail) {
+    throw new Error('El perfil docente no coincide con el correo autenticado.');
   }
-  return null;
+  return profile;
 };
 
 export {
@@ -201,6 +144,7 @@ export {
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   sendPasswordResetEmail,
+  sendEmailVerification,
   fbSignOut,
   onAuthStateChanged,
   type FirebaseUser

@@ -12,6 +12,7 @@ import {
 } from '../../types/instructor.ts';
 import { 
   getStoredInstructor, 
+  INITIAL_INSTRUCTOR,
   saveStoredInstructor,
   getStoredTeacherCourses,
   saveStoredTeacherCourses,
@@ -22,9 +23,12 @@ import {
   saveStoredPayouts
 } from '../../data/instructorData.ts';
 import { 
-  saveNewPublishedCourse, 
-  deletePublishedCourse, 
-  duplicatePublishedCourse, 
+  saveTeacherCourse,
+  removeTeacherCourse,
+  subscribeToTeacherCourses,
+  useCourseCatalog,
+  getAllCourses,
+  COURSES_LIST,
   OFFICIAL_COURSE_CATEGORIES, 
   OFFICIAL_COURSE_MODALITIES, 
   Course 
@@ -48,7 +52,10 @@ import {
 } from '../../lib/webrtcHelper.ts';
 import { Room, RoomEvent, Track } from 'livekit-client';
 import { createLiveKitSession } from '../../lib/livekitRoom.ts';
-import { getStudentProfile } from '../../lib/firebase.ts';
+import { watchClassroomParticipants, type ClassroomParticipant } from '../../lib/livekitParticipants.ts';
+import { LiveKitVideo } from '../LiveKitVideo.tsx';
+import { RoomAudioStatus } from '../RoomAudioStatus.tsx';
+import { auth, sendEmailVerification } from '../../lib/firebase.ts';
 import { Logo } from '../Logo.tsx';
 import { CourseCurriculumPlayer } from '../CourseCurriculumPlayer.tsx';
 import { 
@@ -148,7 +155,11 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   const [instructor, setInstructor] = useState<InstructorProfile>(() => {
     return propInstructor || getStoredInstructor();
   });
-  const [courses, setCourses] = useState<TeacherCourse[]>(() => getStoredTeacherCourses());
+  const [courses, setCourses] = useState<TeacherCourse[]>(() => getStoredTeacherCourses(propInstructor?.email, propInstructor?.uid));
+  const publishedCourses = courses.filter(course => course.status === 'published');
+  const { courses: catalogCourses } = useCourseCatalog();
+  const [isSavingCourse, setIsSavingCourse] = useState(false);
+  const courseSavePending = useRef(false);
   const [submissions, setSubmissions] = useState<StudentTaskSubmission[]>(() => getStoredSubmissions());
   const [justifications, setJustifications] = useState<AbsenceJustification[]>(() => getStoredJustifications());
   const [announcements, setAnnouncements] = useState<TeacherAnnouncement[]>(() => getStoredTeacherAnnouncements());
@@ -160,6 +171,26 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3500);
   };
+
+  useEffect(() => {
+    if (!instructor.uid) return;
+    const unsubscribe = subscribeToTeacherCourses(instructor.uid, ownedCourses => {
+      const localCourses = getStoredTeacherCourses(instructor.email, instructor.uid);
+      const ownedById = new Map(ownedCourses.map(course => [course.id, course]));
+      const merged = localCourses.map(course => ownedById.get(course.id) || course);
+      const localIds = new Set(localCourses.map(course => course.id));
+      setCourses([...ownedCourses.filter(course => !localIds.has(course.id)), ...merged]);
+    }, error => {
+      console.warn('No se pudieron cargar los cursos del docente:', error);
+      showToast('No se pudieron cargar los cursos guardados. Comprueba tu conexión.');
+    });
+    return unsubscribe;
+  }, [instructor.uid, instructor.email, catalogCourses]);
+
+  const mayClaimOfficialCourse = () =>
+    auth.currentUser?.uid === instructor.uid &&
+    auth.currentUser.emailVerified &&
+    auth.currentUser.email?.trim().toLowerCase() === INITIAL_INSTRUCTOR.email.trim().toLowerCase();
 
   // Modals state
   const [isNewCourseModalOpen, setIsNewCourseModalOpen] = useState(false);
@@ -173,6 +204,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   const [courseToDelete, setCourseToDelete] = useState<TeacherCourse | null>(null);
   const [isLiveSetupModalOpen, setIsLiveSetupModalOpen] = useState(false);
   const [selectedLiveCourseId, setSelectedLiveCourseId] = useState<string>('');
+  const liveCourseId = selectedLiveCourseId || courses[0]?.id || '';
   const [liveSectionName, setLiveSectionName] = useState<string>('');
   const [showLiveConfirmDialog, setShowLiveConfirmDialog] = useState(false);
   const [isAssigningTask, setIsAssigningTask] = useState(false);
@@ -193,6 +225,8 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   // Grade review form
   const [reviewGradeInput, setReviewGradeInput] = useState<number>(95);
   const [reviewFeedbackInput, setReviewFeedbackInput] = useState<string>('');
+  const [isSavingGrade, setIsSavingGrade] = useState(false);
+  const gradeSavePending = useRef(false);
 
   // Course creator & editor state
   const [editingCourseId, setEditingCourseId] = useState<string | null>(null);
@@ -291,13 +325,13 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   // Announcement creator state
   const [announcementTitle, setAnnouncementTitle] = useState('');
   const [announcementContent, setAnnouncementContent] = useState('');
-  const [announcementCourseId, setAnnouncementCourseId] = useState(courses[0]?.id || 'ingles-bilingue-hoteleria');
+  const [announcementCourseId, setAnnouncementCourseId] = useState(courses[0]?.id || 'ingles-bilingue-caribe');
   const [announcementPriority, setAnnouncementPriority] = useState<'normal' | 'urgent'>('normal');
 
   // Task / Homework creator state
   const [isNewTaskModalOpen, setIsNewTaskModalOpen] = useState(false);
   const [newTaskTitle, setNewTaskTitle] = useState('');
-  const [newTaskCourseId, setNewTaskCourseId] = useState(courses[0]?.id || 'ingles-bilingue-hoteleria');
+  const [newTaskCourseId, setNewTaskCourseId] = useState(courses[0]?.id || 'ingles-bilingue-caribe');
   const [newTaskDesc, setNewTaskDesc] = useState('');
   const [newTaskDueDate, setNewTaskDueDate] = useState('Mañana, 11:59 PM');
   const [newTaskRubric, setNewTaskRubric] = useState('Rigor conceptual (40%), aplicación práctica (40%), presentación (20%)');
@@ -311,20 +345,19 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
 
   // Virtual Classroom Host & WebRTC state
   const [isLiveActive, setIsLiveActive] = useState(false);
+  const [isStartingLive, setIsStartingLive] = useState(false);
+  const [isEndingLive, setIsEndingLive] = useState(false);
+  const liveStartPending = useRef(false);
+  const liveEndPending = useRef(false);
   const [isMicOn, setIsMicOn] = useState(true);
   const [isCamOn, setIsCamOn] = useState(true);
   const [isScreenSharing, setIsScreenSharing] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [liveChatMessage, setLiveChatMessage] = useState('');
-  const [connectedStudents, setConnectedStudents] = useState<Array<{ 
-    name: string; 
-    identity: string; 
-    videoRef?: React.RefObject<HTMLVideoElement>;
-    hasVideo?: boolean;
-    profileImage?: string;
-    email?: string;
-  }>>([]);
+  const [connectedStudents, setConnectedStudents] = useState<ClassroomParticipant[]>([]);
+  const [teacherConnected, setTeacherConnected] = useState(false);
+  const [localCameraTrack, setLocalCameraTrack] = useState<Track | null>(null);
   const [liveChatList, setLiveChatList] = useState<{ sender: string; text: string; time: string }[]>([
     { sender: 'Nardo Zorrilla', text: 'Buenas tardes profesora Adeyri, listo para la clase.', time: '18:30' },
     { sender: 'Carla Méndez', text: 'Presente. Tengo el diálogo listo.', time: '18:31' },
@@ -336,37 +369,56 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
   const liveKitRoomRef = useRef<Room | null>(null);
-  const studentVideoRefsRef = useRef<Map<string, React.RefObject<HTMLVideoElement>>>(new Map());
+  const stopWatchingRoomRef = useRef<() => void>(() => {});
+  const cameraRequestRevision = useRef(0);
+  const mountedRef = useRef(false);
   const chatContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      cameraRequestRevision.current++;
+      stopWatchingRoomRef.current();
+      liveKitRoomRef.current?.disconnect();
+      liveKitRoomRef.current = null;
+      if (mediaStreamRef.current) stopCameraStreamSafely(mediaStreamRef.current);
+    };
+  }, []);
 
   // Real-time synchronization subscriptions across Firestore and BroadcastChannel
   useEffect(() => {
+    const syncScope = {
+      uid: instructor.uid,
+      role: 'teacher' as const,
+      courseIds: publishedCourses.map(course => course.id),
+    };
     const unsubTasks = subscribeToTasks((liveTasks) => {
       setTasks(liveTasks);
-    });
+    }, syncScope);
 
     const unsubSubs = subscribeToSubmissions((liveSubs) => {
       setSubmissions(liveSubs);
-    });
+    }, syncScope);
 
     const unsubJusts = subscribeToJustifications((liveJusts) => {
       setJustifications(liveJusts);
-    });
+    }, syncScope);
 
     const unsubAnns = subscribeToAnnouncements((liveAnns) => {
       setAnnouncements(liveAnns);
-    });
+    }, syncScope);
 
-    const unsubClass = subscribeToClassroomSession((session) => {
+    const unsubClass = liveCourseId ? subscribeToClassroomSession((session) => {
       setIsLiveActive(session.isLive);
       if (session.chatMessages && session.chatMessages.length > 0) {
         setLiveChatList(session.chatMessages.map(m => ({
-          sender: m.sender + (m.role === 'teacher' ? ' (Docente)' : ''),
+          sender: m.sender + (m.role === 'teacher' ? ' (Docente)' : ' (Estudiante)'),
           text: m.text,
           time: m.time
         })));
       }
-    }, selectedLiveCourseId || courses[0]?.id);
+    }, liveCourseId) : () => {};
 
     return () => {
       unsubTasks();
@@ -375,7 +427,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
       unsubAnns();
       unsubClass();
     };
-  }, [selectedLiveCourseId]);
+  }, [liveCourseId, instructor.uid, courses]);
 
   const [isRealCamera, setIsRealCamera] = useState(false);
   const userWantsCamOff = useRef<boolean>(false);
@@ -383,7 +435,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   // Auto-activate or re-bind camera whenever teacher navigates to the Classroom tab
   useEffect(() => {
     if (activeTab === 'classroom') {
-      if (!userWantsCamOff.current && !mediaStreamRef.current) {
+      if (!liveStartPending.current && !liveKitRoomRef.current && !userWantsCamOff.current && !mediaStreamRef.current) {
         startCameraStream();
       } else if (teacherVideoRef.current && isCamOn && mediaStreamRef.current) {
         teacherVideoRef.current.srcObject = mediaStreamRef.current;
@@ -392,54 +444,18 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
     }
   }, [activeTab]);
 
-  // Broadcast video frames from teacher's video/screen to student's classroom
-  useEffect(() => {
-    if (!isLiveActive || !isCamOn) return;
-    const video = teacherVideoRef.current;
-    if (!video) return;
-
-    let streamChan: BroadcastChannel | null = null;
-    let interval: any = null;
-
-    try {
-      if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
-        streamChan = new BroadcastChannel('pca_teacher_stream');
-        const canvas = document.createElement('canvas');
-        const ctx = canvas.getContext('2d');
-
-        interval = setInterval(() => {
-          if (video && video.videoWidth > 0 && video.videoHeight > 0 && ctx) {
-            canvas.width = Math.min(640, video.videoWidth);
-            canvas.height = Math.min(360, video.videoHeight);
-            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-            const dataUrl = canvas.toDataURL('image/jpeg', 0.65);
-            streamChan?.postMessage({
-              type: 'live_frame',
-              frame: dataUrl,
-              teacherName: instructor.displayName,
-              isScreenSharing
-            });
-          }
-        }, 120);
-      }
-    } catch (e) {
-      console.warn('Broadcasting error:', e);
-    }
-
-    return () => {
-      if (interval) clearInterval(interval);
-      if (streamChan) streamChan.close();
-    };
-  }, [isLiveActive, isCamOn, isScreenSharing, instructor.displayName]);
-
-
   // WebRTC Camera Stream Management with Guaranteed HD Video
   const startCameraStream = async () => {
+    const revision = ++cameraRequestRevision.current;
     try {
       if (mediaStreamRef.current) {
         stopCameraStreamSafely(mediaStreamRef.current);
       }
       const result = await getRobustCameraStream(instructor.displayName, 'teacher');
+      if (revision !== cameraRequestRevision.current || liveStartPending.current || liveKitRoomRef.current) {
+        result.stop();
+        return;
+      }
       mediaStreamRef.current = result.stream;
       setIsRealCamera(result.isRealCamera);
       setIsCamOn(true);
@@ -449,7 +465,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
         teacherVideoRef.current.srcObject = result.stream;
         teacherVideoRef.current.play().catch(() => {});
       }
-      showToast(result.isRealCamera ? '¡Cámara WebRTC del dispositivo encendida y activa!' : '¡Cámara HD conectada y transmitiendo en pantalla!');
+      showToast(result.isRealCamera ? 'Cámara del dispositivo lista para vista previa.' : 'No se pudo acceder a la cámara. La vista previa es simulada.');
     } catch (err) {
       console.warn('Error starting camera stream:', err);
     }
@@ -475,35 +491,62 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
     setIsCamOn(false);
   };
 
-  const toggleMic = () => {
+  const syncLiveLocalMedia = (room: Room) => {
+    const camera = room.localParticipant.getTrackPublication(Track.Source.Camera);
+    const microphone = room.localParticipant.getTrackPublication(Track.Source.Microphone);
+    const cameraTrack = camera && !camera.isMuted ? camera.track : undefined;
+    const microphoneTrack = microphone && !microphone.isMuted ? microphone.track : undefined;
+    setLocalCameraTrack(cameraTrack || null);
+    setIsCamOn(Boolean(cameraTrack));
+    setIsMicOn(Boolean(microphoneTrack));
+    mediaStreamRef.current = new MediaStream(
+      [cameraTrack?.mediaStreamTrack, microphoneTrack?.mediaStreamTrack].filter((track): track is MediaStreamTrack => Boolean(track)),
+    );
+    setIsRealCamera(Boolean(cameraTrack));
+  };
+
+  const toggleMic = async () => {
     const nextEnabled = !isMicOn;
+    if (liveKitRoomRef.current) {
+      try {
+        await liveKitRoomRef.current.localParticipant.setMicrophoneEnabled(nextEnabled);
+        syncLiveLocalMedia(liveKitRoomRef.current);
+        showToast(nextEnabled ? 'Micrófono activado.' : 'Micrófono silenciado.');
+      } catch (error) {
+        console.warn('No se pudo cambiar el micrófono del docente:', error);
+        showToast('No se pudo cambiar el micrófono. Comprueba los permisos y el dispositivo.');
+      }
+      return;
+    }
     if (mediaStreamRef.current) {
       const audioTracks = mediaStreamRef.current.getAudioTracks();
       audioTracks.forEach((t) => (t.enabled = nextEnabled));
-    }
-    if (liveKitRoomRef.current) {
-      liveKitRoomRef.current.localParticipant
-        .setMicrophoneEnabled(nextEnabled)
-        .catch((error) => console.warn('LiveKit microphone error:', error));
     }
     setIsMicOn(nextEnabled);
     showToast(nextEnabled ? 'Micrófono activado.' : 'Micrófono silenciado.');
   };
 
   const toggleCam = async () => {
+    if (liveKitRoomRef.current) {
+      try {
+        const nextEnabled = !isCamOn;
+        await liveKitRoomRef.current.localParticipant.setCameraEnabled(nextEnabled);
+        userWantsCamOff.current = !nextEnabled;
+        syncLiveLocalMedia(liveKitRoomRef.current);
+        showToast(nextEnabled ? 'Cámara activada.' : 'Cámara desactivada.');
+      } catch (error) {
+        console.warn('No se pudo cambiar la cámara del docente:', error);
+        showToast('No se pudo cambiar la cámara. Comprueba los permisos y el dispositivo.');
+      }
+      return;
+    }
     if (isCamOn) {
       userWantsCamOff.current = true;
       stopCameraStream();
-      if (liveKitRoomRef.current) {
-        await liveKitRoomRef.current.localParticipant.setCameraEnabled(false);
-      }
       showToast('Cámara desactivada.');
     } else {
       userWantsCamOff.current = false;
       await startCameraStream();
-      if (liveKitRoomRef.current) {
-        await liveKitRoomRef.current.localParticipant.setCameraEnabled(true);
-      }
     }
   };
 
@@ -607,31 +650,6 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
     }
   }, [liveChatList]);
 
-  // Ensure video refs are attached when students connect and render completes
-  useEffect(() => {
-    if (connectedStudents.length > 0 && liveKitRoomRef.current) {
-      connectedStudents.forEach((student) => {
-        const videoRef = studentVideoRefsRef.current.get(student.identity);
-        if (videoRef?.current && student.hasVideo) {
-          // Find the participant and attach tracks
-          const participant = liveKitRoomRef.current?.remoteParticipants.get(student.identity);
-          if (participant) {
-            participant.videoTrackPublications.forEach((publication: any) => {
-              if (publication.track && videoRef.current) {
-                try {
-                  publication.track.attach(videoRef.current);
-                  console.log('✅ Reattached video for:', student.name);
-                } catch (err) {
-                  console.warn('Video already attached or error:', err);
-                }
-              }
-            });
-          }
-        }
-      });
-    }
-  }, [connectedStudents]);
-
   const formatRecTime = (sec: number) => {
     const m = Math.floor(sec / 60).toString().padStart(2, '0');
     const s = (sec % 60).toString().padStart(2, '0');
@@ -648,207 +666,89 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   };
 
   const handleConfirmStartLiveSession = async () => {
+    if (liveStartPending.current) return;
     const matchedCourse = courses.find(c => c.id === selectedLiveCourseId) || courses[0];
     if (!matchedCourse) {
       showToast('Por favor selecciona un curso para iniciar la clase.');
       return;
     }
+    liveStartPending.current = true;
+    setIsStartingLive(true);
 
     // 1. Cerrar ventana modal y cambiar de pestaña de inmediato sin demoras
     setIsLiveSetupModalOpen(false);
     setShowLiveConfirmDialog(false);
     setActiveTab('classroom');
-    setIsLiveActive(true);
     userWantsCamOff.current = false;
 
-    showToast(`¡Iniciando clase en vivo para ${matchedCourse.title}!`);
+    const reconnecting = isLiveActive;
+    showToast(reconnecting ? 'Reconectando a la clase...' : `Iniciando clase para ${matchedCourse.title}...`);
 
-    // 2. Iniciar transmisión de cámara en segundo plano
-    startCameraStream().catch(err => {
-      console.warn('Camera start warning:', err);
-    });
-
-    const roomName = `pca-course-${matchedCourse.id}`;
-    createLiveKitSession({
-      roomName,
-      participantName: instructor.displayName,
-      participantIdentity: `teacher-${instructor.uid}`,
-      role: 'teacher',
-    }).then(async ({ room }) => {
+    try {
+      cameraRequestRevision.current++;
+      stopCameraStream();
+      const { room } = await createLiveKitSession({
+        courseId: matchedCourse.id,
+        role: 'teacher',
+      });
+      if (!mountedRef.current) {
+        room.disconnect();
+        return;
+      }
       liveKitRoomRef.current = room;
-      console.log('✅ Teacher: LiveKit room connected');
-      
+      stopWatchingRoomRef.current = watchClassroomParticipants(room, participants => {
+        setConnectedStudents(participants.filter(participant => participant.identity.startsWith('student-')));
+      });
+      room.on(RoomEvent.Disconnected, () => {
+        if (liveKitRoomRef.current !== room) return;
+        stopWatchingRoomRef.current();
+        liveKitRoomRef.current = null;
+        setTeacherConnected(false);
+        setConnectedStudents([]);
+        setLocalCameraTrack(null);
+        setIsCamOn(false);
+        setIsMicOn(false);
+        setIsScreenSharing(false);
+        showToast('Se perdió la conexión con el aula. Usa Reconectar para continuar.');
+      });
       await room.localParticipant.setCameraEnabled(true);
       await room.localParticipant.setMicrophoneEnabled(true);
-      console.log('✅ Teacher: Camera and microphone enabled');
-      
-      const cameraPublication = room.localParticipant.getTrackPublication(Track.Source.Camera);
-      const micPublication = room.localParticipant.getTrackPublication(Track.Source.Microphone);
-      
-      console.log('📹 Camera publication:', cameraPublication ? '✅ exists' : '❌ missing');
-      console.log('🎤 Mic publication:', micPublication ? '✅ exists' : '❌ missing');
-      
-      const cameraTrack = cameraPublication?.track;
-      if (cameraTrack && teacherVideoRef.current) {
-        cameraTrack.attach(teacherVideoRef.current);
-        console.log('🎥 Teacher video attached to ref');
+      if (!mountedRef.current || liveKitRoomRef.current !== room) {
+        room.disconnect();
+        return;
       }
+      setTeacherConnected(true);
+      syncLiveLocalMedia(room);
 
-      // Helper function to handle participant
-      const handleParticipantUpdate = async (participant: any, isNewConnection: boolean = false) => {
-        const videoRef = studentVideoRefsRef.current.get(participant.identity);
-        
-        // Attach video tracks - with retry logic to ensure element is in DOM
-        let hasVideoTrack = false;
-        const attachVideos = () => {
-          participant.videoTrackPublications.forEach((publication: any) => {
-            if (publication.track && videoRef?.current) {
-              try {
-                publication.track.attach(videoRef.current);
-                hasVideoTrack = true;
-                console.log('🎥 Student video attached:', participant.name);
-              } catch (err) {
-                console.warn('Failed to attach video:', err);
-              }
-            }
-          });
-        };
-        
-        // Try to attach immediately, then retry after a small delay
-        attachVideos();
-        if (!hasVideoTrack && videoRef) {
-          setTimeout(attachVideos, 100);
-        }
-
-        // Try to get student profile for image
-        let profileData: any = null;
-        try {
-          profileData = await getStudentProfile(participant.identity);
-        } catch (err) {
-          console.warn('Could not fetch student profile:', err);
-        }
-
-        setConnectedStudents(prev => {
-          const exists = prev.find(s => s.identity === participant.identity);
-          if (!exists) {
-            return [...prev, { 
-              name: participant.name, 
-              identity: participant.identity,
-              videoRef: studentVideoRefsRef.current.get(participant.identity),
-              hasVideo: hasVideoTrack,
-              profileImage: profileData?.profilePicture || profileData?.photoUrl,
-              email: profileData?.email
-            }];
-          } else if (isNewConnection) {
-            // Update video status if track changed
-            return prev.map(s => 
-              s.identity === participant.identity 
-                ? { ...s, hasVideo: hasVideoTrack }
-                : s
-            );
-          }
-          return prev;
-        });
-      };
-
-      // Subscribe to student cameras
-      room.on('participantConnected', (participant) => {
-        console.log('👤 Student connected:', participant.name, participant.identity);
-        
-        // Create video ref for this student if not exists
-        if (!studentVideoRefsRef.current.has(participant.identity)) {
-          studentVideoRefsRef.current.set(participant.identity, React.createRef<HTMLVideoElement>());
-        }
-        
-        handleParticipantUpdate(participant, true);
-      });
-
-      room.on('participantDisconnected', (participant) => {
-        console.log('👤 Student disconnected:', participant.name);
-        
-        // Clean up video ref
-        const videoRef = studentVideoRefsRef.current.get(participant.identity);
-        if (videoRef?.current) {
-          videoRef.current.srcObject = null;
-        }
-        studentVideoRefsRef.current.delete(participant.identity);
-        
-        setConnectedStudents(prev => prev.filter(s => s.identity !== participant.identity));
-      });
-
-      // Track updates when videos are toggled
-      room.on('trackSubscribed', (track, publication, participant) => {
-        if (track.kind === Track.Kind.Video) {
-          console.log('🎥 Video track subscribed:', participant.name);
-          const videoRef = studentVideoRefsRef.current.get(participant.identity);
-          
-          // Try to attach, with retry if element not ready
-          const tryAttach = (attempt = 0) => {
-            if (videoRef?.current) {
-              try {
-                track.attach(videoRef.current);
-                console.log('✅ Video track attached on subscribe:', participant.name);
-              } catch (err) {
-                console.warn('Failed to attach subscribed video:', err);
-              }
-            } else if (attempt < 5) {
-              // Retry up to 5 times if element not ready
-              setTimeout(() => tryAttach(attempt + 1), 100);
-            }
-          };
-          
-          tryAttach();
-          
-          setConnectedStudents(prev =>
-            prev.map(s =>
-              s.identity === participant.identity ? { ...s, hasVideo: true } : s
-            )
-          );
-        }
-      });
-
-      room.on('trackUnsubscribed', (track, publication, participant) => {
-        if (track.kind === Track.Kind.Video) {
-          console.log('🎥 Video track unsubscribed:', participant.name);
-          setConnectedStudents(prev =>
-            prev.map(s =>
-              s.identity === participant.identity ? { ...s, hasVideo: false } : s
-            )
-          );
-        }
-      });
-
-      // Attach existing student tracks
-      room.remoteParticipants.forEach((participant) => {
-        console.log('👤 Existing student:', participant.name, participant.identity);
-        
-        // Create video ref for this student if not exists
-        if (!studentVideoRefsRef.current.has(participant.identity)) {
-          studentVideoRefsRef.current.set(participant.identity, React.createRef<HTMLVideoElement>());
-        }
-        
-        handleParticipantUpdate(participant, false);
-      });
-
-      showToast(`Aula LiveKit conectada: ${matchedCourse.title}. Esperando estudiantes...`);
-    }).catch((error) => {
-      console.warn('LiveKit teacher connection error:', error);
-      showToast(error instanceof Error ? error.message : 'No se pudo conectar el aula LiveKit.');
-    });
-
-    // 3. Sincronizar sesión en vivo con Firestore y canales de estudiantes
-    try {
-      await updateClassroomSession({
-        isLive: true,
-        courseId: matchedCourse.id,
-        courseTitle: matchedCourse.title,
-        topicTitle: liveSectionName.trim() || matchedCourse.title,
-        teacherName: instructor.displayName,
-        startedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      }, matchedCourse.id);
-      showToast(`¡Transmitiendo en vivo: ${matchedCourse.title}!`);
-    } catch (err) {
-      console.warn('Update classroom error:', err);
+      if (!reconnecting) {
+        await updateClassroomSession({
+          isLive: true,
+          courseId: matchedCourse.id,
+          courseTitle: matchedCourse.title,
+          topicTitle: liveSectionName.trim() || matchedCourse.title,
+          teacherName: instructor.displayName,
+          startedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          endedAt: null,
+        }, matchedCourse.id);
+      }
+      setSelectedLiveCourseId(matchedCourse.id);
+      setIsLiveActive(true);
+      showToast(`Conectado al aula de ${matchedCourse.title}.`);
+    } catch (error) {
+      if (!mountedRef.current) return;
+      console.warn('No se pudo iniciar el aula:', error);
+      stopWatchingRoomRef.current();
+      const room = liveKitRoomRef.current;
+      liveKitRoomRef.current = null;
+      room?.disconnect();
+      stopCameraStream();
+      setTeacherConnected(false);
+      setLocalCameraTrack(null);
+      setConnectedStudents([]);
+      showToast(error instanceof Error ? error.message : 'No se pudo iniciar el aula.');
+    } finally {
+      liveStartPending.current = false;
+      if (mountedRef.current) setIsStartingLive(false);
     }
   };
 
@@ -858,71 +758,74 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
     if (!isLiveActive) {
       handleOpenStartLiveModal(courses[0]?.id);
     } else {
-      console.log('🛑 Stopping live class...');
-      stopCameraStream();
-      if (liveKitRoomRef.current) {
-        console.log('🔌 Disconnecting LiveKit room');
-        liveKitRoomRef.current.disconnect();
-        liveKitRoomRef.current = null;
+      if (liveEndPending.current) return;
+      if (!liveCourseId) {
+        showToast('No se pudo identificar el curso de la clase. Selecciona el curso e inténtalo de nuevo.');
+        return;
       }
+      liveEndPending.current = true;
+      setIsEndingLive(true);
+      try {
+        await updateClassroomSession({
+          isLive: false,
+          endedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        }, liveCourseId);
+      } catch (error) {
+        console.warn('No se pudo actualizar el estado de la clase:', error);
+        showToast('No se pudo finalizar la clase. Comprueba tu conexión y permisos e inténtalo de nuevo.');
+        return;
+      } finally {
+        liveEndPending.current = false;
+        if (mountedRef.current) setIsEndingLive(false);
+      }
+
+      stopCameraStream();
+      stopWatchingRoomRef.current();
+      const room = liveKitRoomRef.current;
+      liveKitRoomRef.current = null;
+      room?.disconnect();
+      setTeacherConnected(false);
+      setLocalCameraTrack(null);
+      setConnectedStudents([]);
+      setIsScreenSharing(false);
       if (isRecording) stopRecording();
-      
-      // Update Firestore to mark class as ended
-      console.log('📡 Updating Firestore: isLive = false');
-      await updateClassroomSession({
-        isLive: false,
-        endedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      }, selectedLiveCourseId);
-      
       setIsLiveActive(false);
-      setConnectedStudents([]); // Clear connected students list
-      
-      // Clean up all student video refs
-      studentVideoRefsRef.current.forEach((ref) => {
-        if (ref.current) {
-          ref.current.srcObject = null;
-        }
-      });
-      studentVideoRefsRef.current.clear();
-      
       showToast('Clase virtual finalizada.');
-      console.log('✅ Live class ended and Firestore updated');
     }
   };
 
   // Course duplication and deletion handlers (Requirement 10)
-  const handleDuplicateCourse = (courseId: string) => {
-    const duplicated = duplicatePublishedCourse(courseId);
-    if (duplicated) {
-      const nextTeacherCourse: TeacherCourse = {
-        id: duplicated.id,
-        title: duplicated.title,
-        subtitle: duplicated.subtitle,
-        category: duplicated.category,
-        price: 29.99,
-        status: 'published',
-        enrolledStudentsCount: 0,
-        rating: 5.0,
-        thumbnail: duplicated.coverImage,
-        description: duplicated.description,
-        level: duplicated.level,
-        proCaribeEligible: true,
-        units: []
-      };
-      const updatedList = [nextTeacherCourse, ...courses];
-      updateCoursesAndSave(updatedList);
-      showToast(`¡Curso duplicado con éxito: "${duplicated.title}"!`);
-    } else {
-      showToast('Error al duplicar el curso.');
+  const handleDuplicateCourse = async (courseId: string) => {
+    const original = courses.find(course => course.id === courseId);
+    const publicOriginal = getAllCourses().find(course => course.id === courseId);
+    if (!original || !publicOriginal) {
+      showToast('No se pudo duplicar este curso. Abre el editor para revisarlo.');
+      return;
+    }
+    const id = `curso-${crypto.randomUUID()}`;
+    const copy: TeacherCourse = { ...original, id, title: `${original.title} (Copia)`, enrolledStudentsCount: 0 };
+    const publicCopy: Course = { ...publicOriginal, id, slug: id, title: copy.title, students: 0 };
+    try {
+      await saveTeacherCourse(publicCopy, copy, instructor.uid, false);
+      updateCoursesAndSave([copy, ...courses]);
+      showToast(`¡Curso duplicado con éxito: "${copy.title}"!`);
+    } catch (error) {
+      console.warn('No se pudo duplicar el curso:', error);
+      showToast(error instanceof Error ? error.message : 'No se pudo guardar la copia del curso.');
     }
   };
 
-  const handleDeleteCourse = (courseId: string) => {
-    deletePublishedCourse(courseId);
-    const updatedList = courses.filter(c => c.id !== courseId);
-    updateCoursesAndSave(updatedList);
-    setCourseToDelete(null);
-    showToast('Curso eliminado correctamente de tu catálogo y plataforma.');
+  const handleDeleteCourse = async (courseId: string) => {
+    try {
+      await removeTeacherCourse(courseId, instructor.uid, !!mayClaimOfficialCourse());
+      const updatedList = courses.filter(c => c.id !== courseId);
+      updateCoursesAndSave(updatedList);
+      setCourseToDelete(null);
+      showToast('Curso eliminado correctamente de tu catálogo y plataforma.');
+    } catch (error) {
+      console.warn('No se pudo eliminar el curso:', error);
+      showToast(error instanceof Error ? error.message : 'No se pudo eliminar el curso.');
+    }
   };
 
   // Send classroom chat message
@@ -930,19 +833,28 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
     e.preventDefault();
     if (!liveChatMessage.trim()) return;
     const text = liveChatMessage.trim();
-    setLiveChatMessage('');
-    await sendClassroomChatMessage({
-      sender: instructor.displayName,
-      role: 'teacher',
-      text,
-      courseId: selectedLiveCourseId
-    });
+    try {
+      await sendClassroomChatMessage({
+        sender: instructor.displayName,
+        role: 'teacher',
+        text,
+        courseId: liveCourseId
+      });
+      setLiveChatMessage(current => current === text ? '' : current);
+    } catch (error) {
+      console.warn('No se pudo enviar el mensaje:', error);
+      showToast('No se pudo enviar el mensaje. Inténtalo de nuevo.');
+    }
   };
 
   // Save helpers
   const updateCoursesAndSave = (updated: TeacherCourse[]) => {
     setCourses(updated);
-    saveStoredTeacherCourses(updated);
+    try {
+      saveStoredTeacherCourses(updated, instructor.email);
+    } catch (error) {
+      console.warn('No se pudo actualizar la copia local de los cursos:', error);
+    }
   };
 
   const updatePayoutsAndSave = (updated: PayoutTransaction[]) => {
@@ -952,42 +864,20 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
 
   // Grade submission and sync in REAL TIME with student dashboard (Requirements 25 & 30)
   const handleGradeSubmission = async (submissionId: string) => {
-    const sub = submissions.find(s => s.id === submissionId);
-    await gradeStudentSubmission(
-      submissionId,
-      reviewGradeInput,
-      reviewFeedbackInput || '¡Excelente trabajo! Has demostrado dominio de los conceptos.'
-    );
-    // Sync with student's personal gradebook in localStorage
-    if (sub) {
-      try {
-        const studentGradesKey = `pca_student_grades_${sub.studentId || 'nardo'}`;
-        const existingGrades = JSON.parse(localStorage.getItem(studentGradesKey) || '[]');
-        const updatedGrades = [
-          {
-            id: `grade_${Date.now()}`,
-            courseId: sub.courseId,
-            courseTitle: sub.courseTitle,
-            topicTitle: sub.topicTitle,
-            score: reviewGradeInput,
-            feedback: reviewFeedbackInput || '¡Excelente trabajo! Has demostrado dominio de los conceptos.',
-            date: new Date().toLocaleDateString('es-DO', { day: '2-digit', month: 'short', year: 'numeric' })
-          },
-          ...existingGrades.filter((g: any) => g.topicTitle !== sub.topicTitle)
-        ];
-        localStorage.setItem(studentGradesKey, JSON.stringify(updatedGrades));
-        window.dispatchEvent(new Event('pca_grades_updated'));
-      } catch (e) {}
+    if (gradeSavePending.current) return;
+    gradeSavePending.current = true;
+    setIsSavingGrade(true);
+    try {
+      await gradeStudentSubmission(submissionId, reviewGradeInput, reviewFeedbackInput.trim());
+      setSelectedSubmissionForReview(null);
+      showToast('¡Calificación guardada con éxito!');
+    } catch (error) {
+      console.warn('No se pudo guardar la calificación:', error);
+      showToast('No se pudo guardar la calificación. Comprueba tu conexión e inténtalo de nuevo.');
+    } finally {
+      gradeSavePending.current = false;
+      setIsSavingGrade(false);
     }
-    setSubmissions(prev => prev.map(s => s.id === submissionId ? {
-      ...s,
-      grade: reviewGradeInput,
-      teacherFeedback: reviewFeedbackInput || '¡Excelente trabajo!',
-      status: (reviewGradeInput < 70 ? 'needs_revision' : 'graded') as any,
-      gradedAt: 'Hoy a las ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    } : s));
-    setSelectedSubmissionForReview(null);
-    showToast('¡Calificación actualizada con éxito!');
   };
 
   // Review absence justification and sync in REAL TIME with student dashboard (Requirement 26)
@@ -1005,13 +895,17 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
       return;
     }
     if (isAssigningTask) return;
+    if (!publishedCourses.length) {
+      showToast('Publica un curso antes de asignar tareas.');
+      return;
+    }
     setIsAssigningTask(true);
 
     try {
-      const matchedCourse = courses.find((c) => c.id === newTaskCourseId) || courses[0];
+      const matchedCourse = publishedCourses.find((c) => c.id === newTaskCourseId) || publishedCourses[0];
       await createLiveTask({
-        courseId: matchedCourse?.id || 'ingles-bilingue-hoteleria',
-        courseTitle: matchedCourse?.title || 'Inglés Bilingüe & Inmersión para Hotelería y Negocios',
+        courseId: matchedCourse.id,
+        courseTitle: matchedCourse.title,
         title: newTaskTitle.trim(),
         description: newTaskDesc.trim() || 'Práctica evaluativa asignada por el profesor.',
         dueDate: newTaskDueDate || 'Mañana, 11:59 PM',
@@ -1025,6 +919,9 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
       setNewTaskTitle('');
       setNewTaskDesc('');
       showToast('¡Tarea asignada con éxito! Aparece al instante en los pendientes del estudiante con notificación inmediata.');
+    } catch (error) {
+      console.warn('No se pudo asignar la tarea:', error);
+      showToast('No se pudo asignar la tarea. Verifica que el curso esté publicado y vuelve a intentarlo.');
     } finally {
       setIsAssigningTask(false);
     }
@@ -1037,20 +934,29 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
       showToast('Por favor completa el título y contenido del anuncio.');
       return;
     }
+    if (!publishedCourses.length) {
+      showToast('Publica un curso antes de crear anuncios.');
+      return;
+    }
 
-    const matchedCourse = courses.find((c) => c.id === announcementCourseId) || courses[0];
-    await createTeacherAnnouncement({
-      courseId: matchedCourse?.id || 'ingles-bilingue-hoteleria',
-      courseTitle: matchedCourse?.title || 'Inglés Bilingüe & Inmersión para Hotelería y Negocios',
-      title: announcementTitle.trim(),
-      content: announcementContent.trim(),
-      priority: announcementPriority
-    });
+    const matchedCourse = publishedCourses.find((c) => c.id === announcementCourseId) || publishedCourses[0];
+    try {
+      await createTeacherAnnouncement({
+        courseId: matchedCourse.id,
+        courseTitle: matchedCourse.title,
+        title: announcementTitle.trim(),
+        content: announcementContent.trim(),
+        priority: announcementPriority
+      });
 
-    setIsNewAnnouncementModalOpen(false);
-    setAnnouncementTitle('');
-    setAnnouncementContent('');
-    showToast('¡Aviso publicado con éxito y transmitido a todos los alumnos!');
+      setIsNewAnnouncementModalOpen(false);
+      setAnnouncementTitle('');
+      setAnnouncementContent('');
+      showToast('¡Aviso publicado con éxito y transmitido a todos los alumnos!');
+    } catch (error) {
+      console.warn('No se pudo publicar el anuncio:', error);
+      showToast('No se pudo publicar el anuncio. Verifica que el curso esté publicado y vuelve a intentarlo.');
+    }
   };
 
   // Helper to convert Google Drive link to direct image URL
@@ -1292,19 +1198,25 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   };
 
   // Create or Update course handler
-  const handleCreateCourse = (e: React.FormEvent, isDraft = false) => {
+  const handleCreateCourse = async (e: React.FormEvent, isDraft = false) => {
     e.preventDefault();
+    if (courseSavePending.current) return;
+    if (import.meta.env.VITE_ENABLE_COURSE_WRITES !== 'true') {
+      showToast('La publicación de cursos está suspendida hasta asegurar Firestore.');
+      return;
+    }
     if (!newCourseTitle.trim()) {
       showToast('Por favor ingresa el título del curso.');
       return;
     }
 
-    if (newCoursePrice < 10 || newCoursePrice > 500) {
-      showToast('Por favor fija un precio válido entre $10.00 y $500.00 USD.');
+    if (!Number.isFinite(newCoursePrice) || newCoursePrice <= 0 ||
+        Math.abs(newCoursePrice * 100 - Math.round(newCoursePrice * 100)) > 1e-8) {
+      showToast('Por favor fija un precio individual mayor que cero con hasta dos decimales.');
       return;
     }
 
-    const courseId = editingCourseId || ('curso-' + Date.now());
+    const courseId = editingCourseId || ('curso-' + crypto.randomUUID());
     const existing = courses.find((c) => c.id === courseId);
 
     const newCourse: TeacherCourse = {
@@ -1345,22 +1257,9 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
       }))
     };
 
-    let nextList: TeacherCourse[];
-    if (editingCourseId) {
-      nextList = courses.map((c) => (c.id === editingCourseId ? newCourse : c));
-    } else {
-      nextList = [newCourse, ...courses];
-      const updatedProfile = {
-        ...instructor,
-        activeCoursesCount: instructor.activeCoursesCount + 1,
-      };
-      setInstructor(updatedProfile);
-      saveStoredInstructor(updatedProfile);
-    }
-    updateCoursesAndSave(nextList);
-
     // Publish to public catalog immediately so students can view and enroll
     const categoryMap: Record<string, Course['category']> = {
+      'Idiomas y Lenguas Extranjeras (Inglés General, Francés, Alemán, Ruso, Italiano, Español)': 'Idiomas',
       'Lenguas & Idiomas Extranjeros (Inglés General, Francés, Alemán, Ruso, Italiano, Mandarín)': 'Idiomas',
       'Inglés & Comunicación para Hotelería, Turismo y Servicio VIP': 'Idiomas',
       'Idiomas & Hotelería': 'Idiomas',
@@ -1390,7 +1289,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
       slug: newCourse.id,
       title: newCourse.title,
       subtitle: newCourse.subtitle || 'Programa Oficial Punta Cana Academy',
-      category: categoryMap[newCourse.category] || 'Turismo y Hotelería',
+      category: categoryMap[newCourse.category] || newCourse.category,
       instructor: instructor.displayName,
       instructorRole: instructor.specialty || 'Docente Titular',
       instructorAvatar: instructor.avatarUrl || '',
@@ -1410,31 +1309,43 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
         'Certificación Oficial Punta Cana Academy'
       ],
       whatYouWillLearn: creationUnits.flatMap(u => u.topics.map(t => t.title)).slice(0, 4),
-      syllabus: creationUnits.map((u) => ({
+      syllabus: creationUnits.map((u, index) => ({
         module: u.title,
-        duration: '2 Semanas',
+        duration: getAllCourses().find(course => course.id === courseId)?.syllabus?.[index]?.duration || '2 Semanas',
         topics: u.topics.map(t => t.title),
       })),
       certification: newCourse.certification || 'Certificado Oficial Punta Cana Academy',
-      priceMonthly: `$${Number(newCourse.price).toFixed(2)}`
+      priceMonthly: `$${Number(newCourse.price).toFixed(2)}`,
+      priceIndividual: newCourse.price
     };
-    saveNewPublishedCourse(publicCourse);
-
-    // Create initial practice task for enrolled students
-    const firstPractice = creationUnits.flatMap(u => u.topics).find(t => t.hasPractice);
-    if (firstPractice) {
-      createLiveTask({
-        courseId: newCourse.id,
-        courseTitle: newCourse.title,
-        title: `${firstPractice.title} - Práctica`,
-        description: firstPractice.practiceInstructions || 'Realiza la práctica asignada para este módulo.',
-        dueDate: 'Próxima semana, 11:59 PM',
-        rubric: firstPractice.practiceRubric || 'Evaluación de competencias (100%).',
-        points: 100,
-        teacherId: instructor.uid,
-        teacherName: instructor.displayName
-      }).catch(() => {});
+    courseSavePending.current = true;
+    setIsSavingCourse(true);
+    try {
+      const currentUser = auth.currentUser;
+      const isUnclaimedOfficial = COURSES_LIST.some(course => course.id === courseId) &&
+        !getAllCourses().find(course => course.id === courseId)?.ownerUid;
+      if (isUnclaimedOfficial && currentUser?.uid === instructor.uid &&
+          currentUser.email?.trim().toLowerCase() === INITIAL_INSTRUCTOR.email.trim().toLowerCase()) {
+        await currentUser.reload();
+        if (!currentUser.emailVerified) {
+          await sendEmailVerification(currentUser);
+          showToast('Enviamos un correo de verificación. Verifícalo y vuelve a guardar el curso.');
+          return;
+        }
+      }
+      await saveTeacherCourse(publicCourse, newCourse, instructor.uid, !!mayClaimOfficialCourse());
+    } catch (error) {
+      console.warn('No se pudo guardar el curso:', error);
+      showToast(error instanceof Error ? error.message : 'No se pudo guardar el curso. Inténtalo de nuevo.');
+      return;
+    } finally {
+      courseSavePending.current = false;
+      setIsSavingCourse(false);
     }
+    const nextList = editingCourseId
+      ? courses.map(c => c.id === editingCourseId ? newCourse : c)
+      : [newCourse, ...courses];
+    updateCoursesAndSave(nextList);
 
     setEditingCourseId(null);
     setIsNewCourseModalOpen(false);
@@ -1492,37 +1403,11 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   };
 
   // Add topic to unit
-  const handleAddTopicToCourse = (courseId: string, unitId: string) => {
-    const updated = courses.map((c) => {
-      if (c.id === courseId) {
-        return {
-          ...c,
-          units: c.units.map((u) => {
-            if (u.id === unitId) {
-              const topicNum = u.topics.length + 1;
-              const newTopic: TeacherTopic = {
-                id: `t_${Date.now()}`,
-                title: `${u.title.slice(0, 8)}.${topicNum} Nuevo Tema Didáctico`,
-                durationMinutes: 45,
-                slidesCount: 15,
-                hasQuiz: true,
-                hasPractice: true,
-                practiceInstructions: 'Instrucciones para la práctica de este tema...',
-              };
-              return {
-                ...u,
-                topics: [...u.topics, newTopic],
-              };
-            }
-            return u;
-          })
-        };
-      }
-      return c;
-    });
-
-    updateCoursesAndSave(updated);
-    showToast('Nuevo tema didáctico agregado al temario.');
+  const handleAddTopicToCourse = (courseId: string) => {
+    const course = courses.find(item => item.id === courseId);
+    if (!course) return;
+    handleStartEditCourse(course);
+    showToast('Añade el tema en el editor y guarda los cambios.');
   };
 
   // Teacher Assistant AI Responses
@@ -2036,7 +1921,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                             <button
                               onClick={() => {
                                 setSelectedSubmissionForReview(sub);
-                                setReviewGradeInput(sub.grade || 95);
+                                setReviewGradeInput(sub.grade ?? 95);
                                 setReviewFeedbackInput(sub.teacherFeedback || '');
                               }}
                               className="px-3 py-1 rounded-lg bg-cyan-500 text-slate-950 text-xs font-black hover:bg-cyan-400 transition-colors cursor-pointer whitespace-nowrap self-end sm:self-center"
@@ -2204,7 +2089,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                             <div className="flex items-center justify-between text-[11px] font-bold text-slate-300">
                               <span>Temario</span>
                               <button
-                                onClick={() => handleAddTopicToCourse(course.id, course.units[0]?.id)}
+                                onClick={() => handleAddTopicToCourse(course.id)}
                                 className="text-cyan-400 hover:text-cyan-300 flex items-center gap-1 cursor-pointer"
                               >
                                 <Plus className="w-3 h-3" />
@@ -2322,6 +2207,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                     </button>
                     <button
                       type="button"
+                      disabled={isSavingCourse}
                       onClick={(e) => handleCreateCourse(e, true)}
                       className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-bold text-slate-200 transition-colors cursor-pointer"
                     >
@@ -3374,21 +3260,15 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                             </span>
                           </div>
 
-                          {/* Price Slider */}
+                          {/* Price input */}
                           <input
-                            type="range"
-                            min="10.00"
-                            max="300.00"
-                            step="0.5"
+                            type="number"
+                            min="0.01"
+                            step="0.01"
                             value={newCoursePrice}
-                            onChange={(e) => setNewCoursePrice(parseFloat(e.target.value))}
-                            className="w-full accent-cyan-400 cursor-pointer h-2 bg-slate-800 rounded-lg"
+                            onChange={(e) => setNewCoursePrice(Number(e.target.value))}
+                            className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white"
                           />
-                          <div className="flex justify-between text-[10px] text-slate-500 mt-1 font-bold">
-                            <span>Mínimo: $10.00 USD</span>
-                            <span>Recomendado: $19.45 - $41.30 USD</span>
-                            <span>Máximo: $300.00 USD</span>
-                          </div>
                         </div>
 
                         {/* Presets de Precio */}
@@ -3518,6 +3398,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                       <div className="flex items-center gap-3 w-full sm:w-auto">
                         <button
                           type="button"
+                          disabled={isSavingCourse}
                           onClick={(e) => handleCreateCourse(e, true)}
                           className="flex-1 sm:flex-initial px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-bold text-slate-200 transition-colors cursor-pointer"
                         >
@@ -3525,6 +3406,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                         </button>
                         <button
                           type="button"
+                          disabled={isSavingCourse}
                           onClick={(e) => handleCreateCourse(e, false)}
                           className="flex-1 sm:flex-initial px-5 py-2.5 rounded-xl bg-gradient-to-r from-cyan-400 via-teal-300 to-cyan-400 hover:scale-102 transition-transform text-slate-950 font-black text-xs shadow-xl cursor-pointer flex items-center justify-center gap-2"
                         >
@@ -3635,7 +3517,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                         <button
                           onClick={() => {
                             setSelectedSubmissionForReview(sub);
-                            setReviewGradeInput(sub.grade || 95);
+                            setReviewGradeInput(sub.grade ?? 95);
                             setReviewFeedbackInput(sub.teacherFeedback || '');
                           }}
                           className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-cyan-400 to-teal-400 text-slate-950 text-xs font-black hover:scale-102 transition-all cursor-pointer whitespace-nowrap self-start sm:self-auto shadow-md"
@@ -3786,15 +3668,27 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                       )}
                     </h2>
                     <p className="text-xs text-slate-400">
-                      {isLiveActive 
-                        ? `Transmitiendo en directo para los alumnos inscritos de ${courses.find(c => c.id === selectedLiveCourseId)?.title || 'este curso'}.` 
+                      {isLiveActive
+                        ? teacherConnected
+                          ? `Conectado al aula de ${courses.find(c => c.id === selectedLiveCourseId)?.title || 'este curso'}.`
+                          : 'La clase figura activa, pero no estás conectado al video. Reconéctate para transmitir.'
                         : 'Consola de transmisión en vivo con video, pizarra, chat y asistencia.'}
                     </p>
                   </div>
 
                   <div className="flex items-center gap-2">
+                    {isLiveActive && !teacherConnected && (
+                      <button
+                        onClick={handleConfirmStartLiveSession}
+                        disabled={isStartingLive || isEndingLive}
+                        className="px-4 py-2 rounded-xl bg-cyan-500 text-slate-950 text-xs font-black"
+                      >
+                        Reconectar al aula
+                      </button>
+                    )}
                     <button
                       onClick={handleToggleLive}
+                      disabled={isStartingLive || isEndingLive}
                       className={`px-4 py-2 rounded-xl font-black text-xs transition-all flex items-center gap-2 cursor-pointer shadow-md ${
                         isLiveActive
                           ? 'bg-red-500 text-white hover:bg-red-600'
@@ -3802,24 +3696,29 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                       }`}
                     >
                       <Video className="w-3.5 h-3.5" />
-                      <span>{isLiveActive ? 'Finalizar Clase en Vivo' : 'Iniciar Clase en Vivo'}</span>
+                      <span>{isEndingLive ? 'Finalizando clase...' : isLiveActive ? 'Finalizar Clase en Vivo' : 'Iniciar Clase en Vivo'}</span>
                     </button>
                   </div>
                 </div>
 
+                {teacherConnected && liveKitRoomRef.current && <RoomAudioStatus room={liveKitRoomRef.current} />}
 
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
                   {/* Video Stage with Real Browser WebRTC */}
                   <div className="lg:col-span-2 bg-[#040e1d] border border-cyan-500/30 rounded-2xl overflow-hidden shadow-lg flex flex-col justify-between">
                     <div className="relative aspect-video bg-slate-950 flex items-center justify-center overflow-hidden">
                       {/* Real WebRTC HTML5 Video Element */}
-                      <video
-                        ref={teacherVideoRef}
-                        autoPlay
-                        playsInline
-                        muted
-                        className={`w-full h-full object-cover ${isCamOn ? 'block' : 'hidden'}`}
-                      />
+                      {teacherConnected && localCameraTrack ? (
+                        <LiveKitVideo track={localCameraTrack} muted className="w-full h-full object-cover" />
+                      ) : (
+                        <video
+                          ref={teacherVideoRef}
+                          autoPlay
+                          playsInline
+                          muted
+                          className={`w-full h-full object-cover ${isCamOn && !teacherConnected ? 'block' : 'hidden'}`}
+                        />
+                      )}
 
                       {!isCamOn && (
                         <div className="text-center p-5 space-y-3">
@@ -3834,7 +3733,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                           </p>
                           <button
                             type="button"
-                            onClick={startCameraStream}
+                            onClick={toggleCam}
                             className="px-4 py-2 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white rounded-xl text-xs font-bold shadow-lg transition-all cursor-pointer inline-flex items-center gap-2"
                           >
                             <Video className="w-4 h-4" />
@@ -3857,7 +3756,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                           </span>
                         )}
                         <span className="px-2.5 py-0.5 rounded-full bg-slate-950/80 backdrop-blur-md border border-slate-800 text-slate-200 text-[10px] font-bold">
-                          {isRealCamera ? 'Cámara WebRTC del Dispositivo' : 'Cámara Virtual HD Activa'}
+                          {isRealCamera ? 'Cámara del dispositivo' : 'Vista previa'}
                         </span>
                         {isLiveActive && isRecording && (
                           <span className="px-2.5 py-0.5 rounded-full bg-red-950/90 border border-red-500/50 text-red-300 text-[10px] font-black flex items-center gap-1.5 animate-pulse">
@@ -3954,44 +3853,21 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                             >
                               {/* Video Stream */}
                               <div className="bg-slate-950 relative aspect-video flex items-center justify-center overflow-hidden">
-                                {student.hasVideo ? (
-                                  <video
-                                    key={`video-${student.identity}`}
-                                    ref={(el) => {
-                                      if (el) {
-                                        const ref = studentVideoRefsRef.current.get(student.identity);
-                                        if (ref) {
-                                          ref.current = el;
-                                        }
-                                      }
-                                    }}
-                                    autoPlay
-                                    muted
-                                    playsInline
-                                    className="w-full h-full object-cover"
-                                    style={{ transform: 'scaleX(-1)' }}
-                                  />
+                                {student.camera ? (
+                                  <LiveKitVideo track={student.camera} muted className="w-full h-full object-cover" />
                                 ) : (
                                   <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-slate-800 to-slate-950">
-                                    {student.profileImage ? (
-                                      <img 
-                                        src={student.profileImage} 
-                                        alt={student.name}
-                                        className="w-full h-full object-cover"
-                                      />
-                                    ) : (
-                                      <div className="text-center space-y-2">
-                                        <div className="w-16 h-16 rounded-full bg-gradient-to-br from-cyan-500 to-blue-600 mx-auto flex items-center justify-center shadow-lg">
-                                          <span className="text-2xl font-black text-white">
-                                            {student.name.charAt(0).toUpperCase()}
-                                          </span>
-                                        </div>
-                                        <p className="text-[10px] text-slate-300 font-semibold">
-                                          {student.name}
-                                        </p>
-                                        <p className="text-[8px] text-slate-400">Cámara desactivada</p>
+                                    <div className="text-center space-y-2">
+                                      <div className="w-16 h-16 rounded-full bg-gradient-to-br from-cyan-500 to-blue-600 mx-auto flex items-center justify-center shadow-lg">
+                                        <span className="text-2xl font-black text-white">
+                                          {student.name.charAt(0).toUpperCase()}
+                                        </span>
                                       </div>
-                                    )}
+                                      <p className="text-[10px] text-slate-300 font-semibold">
+                                        {student.name}
+                                      </p>
+                                      <p className="text-[8px] text-slate-400">Cámara desactivada</p>
+                                    </div>
                                   </div>
                                 )}
                               </div>
@@ -4059,6 +3935,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                       />
                       <button
                         type="submit"
+                        disabled={isSavingCourse}
                         className="p-1.5 rounded-lg bg-cyan-500 text-slate-950 font-bold hover:bg-cyan-400 transition-colors cursor-pointer"
                         title="Enviar mensaje"
                       >
@@ -4517,13 +4394,12 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                   <span className="font-black text-cyan-400 text-sm">${newCoursePrice.toFixed(2)} USD</span>
                 </div>
                 <input
-                  type="range"
-                  min="49.99"
-                  max="150"
-                  step="1"
+                  type="number"
+                  min="0.01"
+                  step="0.01"
                   value={newCoursePrice}
                   onChange={(e) => setNewCoursePrice(Number(e.target.value))}
-                  className="w-full accent-cyan-400 cursor-pointer"
+                  className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white"
                 />
               </div>
 
@@ -4585,7 +4461,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                 </div>
                 <input
                   type="range"
-                  min="50"
+                  min="0"
                   max="100"
                   step="1"
                   value={reviewGradeInput}
@@ -4608,9 +4484,10 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
               <button
                 type="button"
                 onClick={() => handleGradeSubmission(selectedSubmissionForReview.id)}
+                disabled={isSavingGrade}
                 className="w-full py-2.5 rounded-xl bg-gradient-to-r from-emerald-400 to-teal-400 text-slate-950 font-black text-xs hover:scale-101 transition-all cursor-pointer shadow-md"
               >
-                Guardar Calificación
+                {isSavingGrade ? 'Guardando...' : 'Guardar Calificación'}
               </button>
             </div>
           </div>
@@ -4640,11 +4517,15 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
               <div>
                 <label className="block font-bold text-slate-300 mb-1">Curso Asignado</label>
                 <select
-                  value={newTaskCourseId}
+                  value={publishedCourses.some(course => course.id === newTaskCourseId)
+                    ? newTaskCourseId
+                    : publishedCourses[0]?.id || ''}
+                  disabled={!publishedCourses.length}
                   onChange={(e) => setNewTaskCourseId(e.target.value)}
                   className="w-full px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-white focus:outline-none focus:border-cyan-400"
                 >
-                  {courses.map((c) => (
+                  {!publishedCourses.length && <option value="">No hay cursos publicados</option>}
+                  {publishedCourses.map((c) => (
                     <option key={c.id} value={c.id}>{c.title}</option>
                   ))}
                 </select>
@@ -4751,11 +4632,15 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
               <div>
                 <label className="block font-bold text-slate-300 mb-1">Curso Destino</label>
                 <select
-                  value={announcementCourseId}
+                  value={publishedCourses.some(course => course.id === announcementCourseId)
+                    ? announcementCourseId
+                    : publishedCourses[0]?.id || ''}
+                  disabled={!publishedCourses.length}
                   onChange={(e) => setAnnouncementCourseId(e.target.value)}
                   className="w-full px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-white focus:outline-none focus:border-cyan-400"
                 >
-                  {courses.map((c) => (
+                  {!publishedCourses.length && <option value="">No hay cursos publicados</option>}
+                  {publishedCourses.map((c) => (
                     <option key={c.id} value={c.id}>{c.title}</option>
                   ))}
                 </select>

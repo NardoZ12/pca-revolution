@@ -9,7 +9,18 @@
     "preview": "vite preview",
     "start": "tsx server.ts",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "test:firestore-courses": "firebase emulators:exec --project demo-pca-course-security --only firestore --config firebase.courses.test.json \"node --test tests\\firestore-courses.test.mjs\"",
+    "test:academic-sync": "firebase emulators:exec --project demo-pca-course-security --only auth,firestore --config firebase.courses.test.json \"node --import tsx --test tests\\academic-sync.test.ts\"",
+    "test:classroom-secure": "firebase emulators:exec --project demo-pca-course-security --only auth,firestore --config firebase.courses.test.json \"node --import tsx --test tests\\classroom-secure.test.ts\"",
+    "test:course-access-admin": "firebase emulators:exec --project demo-pca-course-security --only auth,firestore --config firebase.courses.test.json \"node --import tsx --test tests\\course-access-admin.test.mjs\"",
+    "test:study-progress": "firebase emulators:exec --project demo-pca-course-security --only firestore --config firebase.courses.test.json \"node --import tsx --test tests\\study-progress.test.mjs\"",
+    "paypal:setup-sandbox": "node --import tsx scripts\\setup-paypal-sandbox.ts",
+    "migration:prepare": "node --import tsx scripts\\prepare-firestore-migration.ts",
+    "test:paypal-subscriptions": "node --import tsx --test tests\\paypal-course-subscriptions.test.mjs tests\\paypal-sandbox-plans.test.mjs tests\\paypal-sandbox-webhook.test.mjs",
+    "test:teacher-approval": "node --import tsx --test tests\\teacher-approval.test.mjs",
+    "test:livekit-access": "node --import tsx --test tests\\livekit-access.test.mjs",
+    "test:livekit-emulators": "firebase emulators:exec --project demo-pca-course-security --only auth,firestore --config firebase.courses.test.json \"node --import tsx --test tests\\livekit-emulator.test.mjs\""
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
@@ -32,6 +43,7 @@
     "vite": "^8.3.0"
   },
   "devDependencies": {
+    "@firebase/rules-unit-testing": "^6.0.0",
     "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
     "@types/pg": "^8.23.1",
@@ -42,6 +54,7 @@
     "esbuild": "^0.28.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "vite": "^8.0.0"
   }
 }
