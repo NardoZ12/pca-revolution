@@ -145,7 +145,8 @@ export function getStoredTeacherCourses(instructorEmail?: string, instructorUid?
         title: c.title,
         subtitle: c.subtitle,
         category: c.category,
-        price: c.priceIndividual ?? parseFloat(c.priceMonthly?.replace(/[^0-9.]/g, '') || '0'),
+        ...(typeof c.priceIndividual === 'number' && Number.isFinite(c.priceIndividual) && c.priceIndividual > 0
+          ? { price: c.priceIndividual } : {}),
         status: 'published' as const,
         enrolledStudentsCount: c.students || 0,
         rating: c.rating || 5.0,
@@ -159,7 +160,7 @@ export function getStoredTeacherCourses(instructorEmail?: string, instructorUid?
           topics: unit.topics.map((title, topicIndex) => ({
             id: `t-${unitIndex + 1}-${topicIndex + 1}`,
             title,
-            durationMinutes: 45,
+            durationMinutes: 0,
             hasQuiz: false,
             hasPractice: false,
           })),

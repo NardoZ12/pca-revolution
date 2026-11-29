@@ -56,7 +56,7 @@ import { createLiveKitSession } from '../../lib/livekitRoom.ts';
 import { watchClassroomParticipants, type ClassroomParticipant } from '../../lib/livekitParticipants.ts';
 import { LiveKitVideo } from '../LiveKitVideo.tsx';
 import { RoomAudioStatus } from '../RoomAudioStatus.tsx';
-import { getTeacherCoursePresentation } from '../../lib/teacherCoursePresentation.ts';
+import { getTeacherCoursePresentation, recoverTeacherCourse } from '../../lib/teacherCoursePresentation.ts';
 import { auth, sendEmailVerification } from '../../lib/firebase.ts';
 import { Logo } from '../Logo.tsx';
 import { CourseCurriculumPlayer } from '../CourseCurriculumPlayer.tsx';
@@ -178,10 +178,16 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
     if (!instructor.uid) return;
     const unsubscribe = subscribeToTeacherCourses(instructor.uid, ownedCourses => {
       const localCourses = getStoredTeacherCourses(instructor.email, instructor.uid);
-      const ownedById = new Map(ownedCourses.map(course => [course.id, course]));
-      const merged = localCourses.map(course => ownedById.get(course.id) || course);
+      const recovered = ownedCourses.map(course => recoverTeacherCourse(
+        course, catalogCourses.find(item => item.id === course.id),
+      ));
+      const ownedById = new Map(recovered.map(course => [course.id, course]));
+      const merged = localCourses.map(course => {
+        const owned = ownedById.get(course.id);
+        return owned ? { ...course, ...owned } : course;
+      });
       const localIds = new Set(localCourses.map(course => course.id));
-      setCourses([...ownedCourses.filter(course => !localIds.has(course.id)), ...merged]);
+      setCourses([...recovered.filter(course => !localIds.has(course.id)), ...merged]);
     }, error => {
       console.warn('No se pudieron cargar los cursos del docente:', error);
       showToast('No se pudieron cargar los cursos guardados. Comprueba tu conexión.');
@@ -858,21 +864,27 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   const handleDuplicateCourse = async (courseId: string) => {
     const original = courses.find(course => course.id === courseId);
     const publicOriginal = getAllCourses().find(course => course.id === courseId);
-    if (!original || !publicOriginal) {
+    if (!original) {
       showToast('No se pudo duplicar este curso. Abre el editor para revisarlo.');
       return;
     }
-    if (!getTeacherCoursePresentation(original).canEdit) {
-      showToast('No se puede duplicar: faltan el precio o datos del temario del curso.');
-      return;
-    }
     const id = `curso-${crypto.randomUUID()}`;
-    const copy: TeacherCourse = { ...original, id, title: `${original.title} (Copia)`, enrolledStudentsCount: 0 };
-    const publicCopy: Course = { ...publicOriginal, id, slug: id, title: copy.title, students: 0 };
+    const complete = !!publicOriginal && getTeacherCoursePresentation(original).canEdit &&
+      typeof original.price === 'number' && original.price > 0;
+    const copy: TeacherCourse = {
+      ...original, id, title: `${original.title} (Copia)`, enrolledStudentsCount: 0,
+      status: complete ? original.status : 'draft',
+    };
+    const publicCopy = publicOriginal
+      ? { ...publicOriginal, id, slug: id, title: copy.title, description: copy.description,
+          priceIndividual: copy.price, students: 0 }
+      : { id };
     try {
       await saveTeacherCourse(publicCopy, copy, instructor.uid, false);
       updateCoursesAndSave([copy, ...courses]);
-      showToast(`¡Curso duplicado con éxito: "${copy.title}"!`);
+      showToast(complete
+        ? `¡Curso duplicado con éxito: "${copy.title}"!`
+        : `Copia guardada como borrador: "${copy.title}". Completa sus datos antes de publicarla.`);
     } catch (error) {
       console.warn('No se pudo duplicar el curso:', error);
       showToast(error instanceof Error ? error.message : 'No se pudo guardar la copia del curso.');
@@ -982,7 +994,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
       setIsNewTaskModalOpen(false);
       setNewTaskTitle('');
       setNewTaskDesc('');
-      showToast('¡Tarea asignada con éxito! Aparece al instante en los pendientes del estudiante con notificación inmediata.');
+      showToast('¡Tarea asignada con éxito! Los estudiantes inscritos podrán verla en su panel.');
     } catch (error) {
       console.warn('No se pudo asignar la tarea:', error);
       showToast('No se pudo asignar la tarea. Verifica que el curso esté publicado y vuelve a intentarlo.');
@@ -1104,13 +1116,13 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
     const newTopic = {
       id: `t-${unit.id}-${Date.now()}`,
       title: `${uIdx + 1}.${nextNum} Nuevo Tema Didáctico`,
-      durationMinutes: 45,
+      durationMinutes: 0,
       videoUrl: '',
-      slidesCount: 12,
-      hasQuiz: true,
-      hasPractice: true,
-      practiceInstructions: 'Elabora un resumen o ejercicio práctico aplicando los conceptos de esta lección.',
-      practiceRubric: 'Dominio conceptual (50%), Aplicación práctica (50%)'
+      slidesCount: 0,
+      hasQuiz: false,
+      hasPractice: false,
+      practiceInstructions: '',
+      practiceRubric: ''
     };
     unit.topics.push(newTopic);
     setCreationUnits(updated);
@@ -1124,18 +1136,18 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
     const newUnit = {
       id: `u-${nextUnitNum}-${Date.now()}`,
       title: `Unidad ${nextUnitNum}: Nuevo Módulo Temático`,
-      description: 'Objetivos de aprendizaje y competencias de este módulo.',
+      description: '',
       topics: [
         {
           id: `t-${nextUnitNum}-1-${Date.now()}`,
           title: `${nextUnitNum}.1 Introducción a la Unidad`,
-          durationMinutes: 40,
+          durationMinutes: 0,
           videoUrl: '',
-          slidesCount: 10,
-          hasQuiz: true,
-          hasPractice: true,
-          practiceInstructions: 'Redacta un breve análisis sobre el caso de estudio propuesto.',
-          practiceRubric: 'Calidad de argumentación (50%), Cumplimiento formal (50%)'
+          slidesCount: 0,
+          hasQuiz: false,
+          hasPractice: false,
+          practiceInstructions: '',
+          practiceRubric: ''
         }
       ]
     };
@@ -1157,26 +1169,26 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   };
 
   // Edit existing course or draft (Requirement 5)
-  const handleStartEditCourse = (course: TeacherCourse) => {
-    if (!getTeacherCoursePresentation(course).canEdit || typeof course.price !== 'number') {
-      showToast('No se puede editar: faltan el precio o datos del temario del curso.');
+  const handleStartEditCourse = (course: TeacherCourse, step = 1) => {
+    if (course.units != null && !getTeacherCoursePresentation(course).units) {
+      showToast('El temario contiene datos inválidos. No se puede editar sin revisarlos para evitar perder información.');
       return;
     }
     setEditingCourseId(course.id);
     setNewCourseTitle(course.title);
     setNewCourseSubtitle(course.subtitle || '');
     setNewCourseCategory(course.category);
-    setNewCoursePrice(course.price);
+    setNewCoursePrice(typeof course.price === 'number' && Number.isFinite(course.price) ? course.price : 0);
     setNewCourseLevel(course.level || 'Principiante');
-    setNewCourseDuration(course.duration || '8 Semanas (48 horas lectivas)');
+    setNewCourseDuration(course.duration || '');
     setNewCourseModality('Virtual');
-    setNewCourseSchedule(course.schedule || 'Martes y Jueves 7:00 PM - 9:00 PM');
+    setNewCourseSchedule(course.schedule || '');
     setNewCourseDesc(course.description || '');
-    setNewCourseMethodology(course.methodology || 'Clases interactivas en vivo con simulaciones...');
-    setNewCourseGraduateProfile(course.graduateProfile || 'El egresado dominará los estándares...');
-    setNewCourseCertification(course.certification || 'Certificado Oficial Punta Cana Academy');
-    setNewCourseThumbnail(course.thumbnail || 'https://images.unsplash.com/photo-1566073771259-6a8506099945?w=1200&auto=format&fit=crop&q=80');
-    setNewCourseExplanatoryVideo(course.explanatoryVideoUrl || 'https://www.youtube.com/embed/dQw4w9WgXcQ');
+    setNewCourseMethodology(course.methodology || '');
+    setNewCourseGraduateProfile(course.graduateProfile || '');
+    setNewCourseCertification(course.certification || '');
+    setNewCourseThumbnail(course.thumbnail || '');
+    setNewCourseExplanatoryVideo(course.explanatoryVideoUrl || '');
     
     if (course.units && course.units.length > 0) {
       setCreationUnits(
@@ -1187,9 +1199,9 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
           topics: (u.topics || []).map((t) => ({
             id: t.id,
             title: t.title,
-            durationMinutes: t.durationMinutes || 45,
+            durationMinutes: t.durationMinutes,
             videoUrl: t.videoUrl || '',
-            slidesCount: t.slidesCount || 10,
+            slidesCount: t.slidesCount || 0,
             hasQuiz: !!t.hasQuiz,
             hasPractice: !!t.hasPractice,
             practiceInstructions: t.practiceInstructions || '',
@@ -1198,29 +1210,10 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
         }))
       );
     } else {
-      setCreationUnits([
-        {
-          id: 'u-1',
-          title: 'Unidad 1: Fundamentos y Conceptos Iniciales',
-          description: 'Módulo introductorio del programa.',
-          topics: [
-            {
-              id: 't-1-1',
-              title: '1.1 Introducción y objetivos de la materia',
-              durationMinutes: 45,
-              videoUrl: 'https://www.youtube.com/embed/dQw4w9WgXcQ',
-              slidesCount: 15,
-              hasQuiz: true,
-              hasPractice: true,
-              practiceInstructions: 'Realiza la práctica asignada.',
-              practiceRubric: 'Evaluación de competencias (100%).'
-            }
-          ]
-        }
-      ]);
+      setCreationUnits([]);
     }
     setExpandedTopicId(null);
-    setCourseStudioStep(1);
+    setCourseStudioStep(step);
     setActiveTab('create_course');
     showToast(`Editando borrador/curso: ${course.title}`);
   };
@@ -1278,7 +1271,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
       return;
     }
 
-    if (!Number.isFinite(newCoursePrice) || newCoursePrice <= 0 ||
+    if ((!isDraft && newCoursePrice <= 0) || !Number.isFinite(newCoursePrice) || newCoursePrice < 0 ||
         Math.abs(newCoursePrice * 100 - Math.round(newCoursePrice * 100)) > 1e-8) {
       showToast('Por favor fija un precio individual mayor que cero con hasta dos decimales.');
       return;
@@ -1286,41 +1279,49 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
 
     const courseId = editingCourseId || ('curso-' + crypto.randomUUID());
     const existing = courses.find((c) => c.id === courseId);
+    if (isDraft && existing?.status === 'published' &&
+        !window.confirm('Al guardar como borrador, el curso dejará de estar publicado. ¿Deseas continuar?')) {
+      return;
+    }
+    const { price: _previousPrice, ...existingWithoutPrice } = existing || {};
 
     const newCourse: TeacherCourse = {
+      ...existingWithoutPrice,
       id: courseId,
       title: newCourseTitle.trim(),
       subtitle: newCourseSubtitle.trim(),
       category: newCourseCategory,
-      price: Number(newCoursePrice),
+      ...(newCoursePrice > 0 ? { price: newCoursePrice } : {}),
       status: isDraft ? 'draft' : 'published',
       enrolledStudentsCount: existing ? existing.enrolledStudentsCount : 0,
       rating: existing ? existing.rating : 5.0,
       thumbnail: newCourseThumbnail,
-      description: newCourseDesc.trim() || 'Curso creado por ' + instructor.displayName,
+      description: newCourseDesc.trim(),
       methodology: newCourseMethodology.trim(),
       graduateProfile: newCourseGraduateProfile.trim(),
       certification: newCourseCertification.trim(),
       explanatoryVideoUrl: newCourseExplanatoryVideo.trim(),
       duration: newCourseDuration.trim(),
-      modality: 'Virtual', // Locked to 100% Virtual (Requirement 7)
+      modality: existing?.modality ?? 'Virtual',
       schedule: newCourseSchedule.trim(),
       level: newCourseLevel,
-      proCaribeEligible: true,
+      proCaribeEligible: existing?.proCaribeEligible ?? true,
       units: creationUnits.map((u, uIdx) => ({
+        ...existing?.units?.find(unit => unit.id === u.id),
         id: u.id || `u-${Date.now()}-${uIdx}`,
         title: u.title,
         description: u.description,
         topics: u.topics.map((t, tIdx) => ({
+          ...existing?.units?.find(unit => unit.id === u.id)?.topics.find(topic => topic.id === t.id),
           id: t.id || `t-${Date.now()}-${tIdx}`,
           title: t.title,
-          durationMinutes: t.durationMinutes || 45,
-          videoUrl: t.videoUrl || 'https://www.youtube.com/embed/dQw4w9WgXcQ',
-          slidesCount: t.slidesCount || 15,
-          hasQuiz: t.hasQuiz ?? true,
-          hasPractice: t.hasPractice ?? true,
-          practiceInstructions: t.practiceInstructions || 'Realiza la práctica asignada.',
-          practiceRubric: t.practiceRubric || 'Evaluación de competencias (100%).',
+          durationMinutes: t.durationMinutes,
+          videoUrl: t.videoUrl,
+          slidesCount: t.slidesCount,
+          hasQuiz: t.hasQuiz,
+          hasPractice: t.hasPractice,
+          practiceInstructions: t.practiceInstructions,
+          practiceRubric: t.practiceRubric,
         }))
       }))
     };
@@ -1352,38 +1353,42 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
       'Liderazgo': 'Liderazgo'
     };
 
+    const publicOriginal = catalogCourses.find(course => course.id === courseId);
     const publicCourse: Course = {
+      ...publicOriginal,
       id: newCourse.id,
-      slug: newCourse.id,
+      slug: publicOriginal?.slug || newCourse.id,
       title: newCourse.title,
-      subtitle: newCourse.subtitle || 'Programa Oficial Punta Cana Academy',
-      category: categoryMap[newCourse.category] || newCourse.category,
-      instructor: instructor.displayName,
-      instructorRole: instructor.specialty || 'Docente Titular',
-      instructorAvatar: instructor.avatarUrl || '',
+      subtitle: newCourse.subtitle || '',
+      category: publicOriginal && existing?.category === newCourse.category
+        ? publicOriginal.category
+        : categoryMap[newCourse.category] || newCourse.category,
+      instructor: publicOriginal?.instructor || instructor.displayName,
+      instructorRole: publicOriginal?.instructorRole || instructor.specialty || '',
+      instructorAvatar: publicOriginal?.instructorAvatar || instructor.avatarUrl || '',
       level: newCourse.level,
-      duration: newCourse.duration || '8 Semanas',
-      schedule: newCourse.schedule || 'Martes y Jueves 7:00 PM - 9:00 PM',
-      modality: '100% Virtual', // Requirement 7
+      duration: newCourse.duration || '',
+      schedule: newCourse.schedule || '',
+      modality: publicOriginal?.modality || '100% Virtual',
       students: existing?.enrolledStudentsCount || 0,
-      rating: 5.0,
+      rating: publicOriginal?.rating ?? newCourse.rating,
       coverImage: newCourse.thumbnail,
       description: newCourse.description,
-      longDescription: `${newCourse.description}\n\nMetodología: ${newCourse.methodology}\n\nPerfil del egresado: ${newCourse.graduateProfile}`,
-      badge: isDraft ? 'Borrador' : 'Curso Oficial',
-      highlights: [
+      longDescription: publicOriginal?.longDescription || newCourse.description,
+      badge: isDraft ? 'Borrador' : publicOriginal?.badge || 'Curso Oficial',
+      highlights: publicOriginal?.highlights || [
         `Docente: ${instructor.displayName}`,
         'Clases interactivas y sesiones en vivo',
         'Certificación Oficial Punta Cana Academy'
       ],
-      whatYouWillLearn: creationUnits.flatMap(u => u.topics.map(t => t.title)).slice(0, 4),
+      whatYouWillLearn: publicOriginal?.whatYouWillLearn || creationUnits.flatMap(u => u.topics.map(t => t.title)).slice(0, 4),
       syllabus: creationUnits.map((u, index) => ({
         module: u.title,
-        duration: getAllCourses().find(course => course.id === courseId)?.syllabus?.[index]?.duration || '2 Semanas',
+        duration: publicOriginal?.syllabus?.[index]?.duration || 'Duración por definir',
         topics: u.topics.map(t => t.title),
       })),
-      certification: newCourse.certification || 'Certificado Oficial Punta Cana Academy',
-      priceMonthly: `$${Number(newCourse.price).toFixed(2)}`,
+      certification: newCourse.certification || '',
+      priceMonthly: publicOriginal?.priceMonthly || '',
       priceIndividual: newCourse.price
     };
     courseSavePending.current = true;
@@ -1474,12 +1479,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   const handleAddTopicToCourse = (courseId: string) => {
     const course = courses.find(item => item.id === courseId);
     if (!course) return;
-    if (!getTeacherCoursePresentation(course).canEdit) {
-      showToast('No se puede editar: faltan el precio o datos del temario del curso.');
-      return;
-    }
-    handleStartEditCourse(course);
-    showToast('Añade el tema en el editor y guarda los cambios.');
+    handleStartEditCourse(course, 4);
   };
 
   // Teacher Assistant AI Responses
@@ -2121,7 +2121,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                         <div>
                           <div className="relative h-32 w-full overflow-hidden bg-slate-900">
                             <img 
-                              src={course.thumbnail} 
+                              src={course.thumbnail || undefined}
                               alt={course.title}
                               className="w-full h-full object-cover"
                             />
@@ -2156,7 +2156,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                             </div>
                             {!presentation.canEdit && (
                               <p role="status" className="mt-2 text-xs text-amber-300">
-                                Faltan el precio o datos del temario. No se puede editar ni duplicar hasta corregirlos.
+                                Faltan el precio o datos del temario. Revisa el curso antes de publicarlo.
                               </p>
                             )}
                           </div>
@@ -2182,7 +2182,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                                   {u.topics.map((t) => (
                                     <div key={t.id} className="flex items-center justify-between text-slate-400">
                                       <span className="truncate max-w-[180px]">• {t.title}</span>
-                                      <span className="text-[9px] text-cyan-400/80">{t.durationMinutes}m</span>
+                                      <span className="text-[9px] text-cyan-400/80">{t.durationMinutes > 0 ? `${t.durationMinutes}m` : 'Sin duración'}</span>
                                     </div>
                                   ))}
                                 </div>
@@ -3059,12 +3059,16 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                                       <Presentation className="w-3 h-3 text-cyan-400" />
                                       <span>{topic.slidesCount} Diapositivas</span>
                                     </span>
-                                    <span className="px-2 py-0.5 rounded bg-cyan-950 border border-cyan-500/30 text-cyan-300">
-                                      ✓ Quiz Interactivo
-                                    </span>
-                                    <span className="px-2 py-0.5 rounded bg-amber-950 border border-amber-500/30 text-amber-300">
-                                      📝 Tarea Práctica
-                                    </span>
+                                    {topic.hasQuiz && (
+                                      <span className="px-2 py-0.5 rounded bg-cyan-950 border border-cyan-500/30 text-cyan-300">
+                                        ✓ Quiz Interactivo
+                                      </span>
+                                    )}
+                                    {topic.hasPractice && (
+                                      <span className="px-2 py-0.5 rounded bg-amber-950 border border-amber-500/30 text-amber-300">
+                                        📝 Tarea Práctica
+                                      </span>
+                                    )}
                                   </div>
 
                                   {/* Panel expandible: Carga de Video y Diapositivas desde PC o Google Drive (Req 4) */}
@@ -3242,6 +3246,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                                           onChange={(e) => {
                                             const updated = [...creationUnits];
                                             updated[uIdx].topics[tIdx].practiceInstructions = e.target.value;
+                                            if (e.target.value.trim()) updated[uIdx].topics[tIdx].hasPractice = true;
                                             setCreationUnits(updated);
                                           }}
                                           rows={2}
@@ -3336,7 +3341,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                               Elige el precio de tus cursos <span className="text-cyan-400">*</span>
                             </label>
                             <span className="text-base font-black text-cyan-300 px-3 py-1 rounded-xl bg-cyan-950 border border-cyan-500/40">
-                              ${Number(newCoursePrice).toFixed(2)} USD
+                              {newCoursePrice > 0 ? `$${newCoursePrice.toFixed(2)} USD` : 'Sin precio individual'}
                             </span>
                           </div>
 
@@ -3345,7 +3350,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                             type="number"
                             min="0.01"
                             step="0.01"
-                            value={newCoursePrice}
+                            value={newCoursePrice || ''}
                             onChange={(e) => setNewCoursePrice(Number(e.target.value))}
                             className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white"
                           />
@@ -3441,7 +3446,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                               <div className="flex items-baseline justify-between">
                                 <span className="text-[10px] text-slate-400 uppercase font-bold">Precio Individual:</span>
                                 <span className="text-base font-black text-cyan-300">
-                                  ${Number(newCoursePrice).toFixed(2)} USD
+                                  {newCoursePrice > 0 ? `$${newCoursePrice.toFixed(2)} USD` : 'Sin precio individual'}
                                 </span>
                               </div>
 
@@ -4511,13 +4516,13 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
               <div>
                 <div className="flex justify-between items-center mb-1">
                   <label className="font-bold text-slate-300">Elige el precio de tus cursos</label>
-                  <span className="font-black text-cyan-400 text-sm">${newCoursePrice.toFixed(2)} USD</span>
+                  <span className="font-black text-cyan-400 text-sm">{newCoursePrice > 0 ? `$${newCoursePrice.toFixed(2)} USD` : 'Sin precio individual'}</span>
                 </div>
                 <input
                   type="number"
                   min="0.01"
                   step="0.01"
-                  value={newCoursePrice}
+                  value={newCoursePrice || ''}
                   onChange={(e) => setNewCoursePrice(Number(e.target.value))}
                   className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white"
                 />
@@ -4629,7 +4634,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
               <span className="text-[10px] font-bold text-cyan-400 uppercase tracking-wider">Cátedra Docente</span>
               <h3 className="text-sm font-black text-white mt-0.5">Asignar Tarea o Práctica Evaluativa</h3>
               <p className="text-[11px] text-slate-400">
-                La tarea aparecerá de inmediato en los pendientes del estudiante con notificación en tiempo real.
+                La tarea aparecerá en el panel de los estudiantes inscritos.
               </p>
             </div>
 

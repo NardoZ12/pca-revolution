@@ -511,7 +511,7 @@ export function subscribeToTeacherCourses(
 }
 
 export async function saveTeacherCourse(
-  course: Course,
+  course: Course | Pick<Course, 'id'>,
   teacherCourse: TeacherCourse,
   ownerUid: string,
   mayClaimOfficialCourse: boolean,
@@ -521,6 +521,9 @@ export async function saveTeacherCourse(
   }
   if (!auth.currentUser || auth.currentUser.uid !== ownerUid) {
     throw new Error('La sesión docente no coincide con el propietario del curso.');
+  }
+  if (teacherCourse.status === 'published' && !('title' in course)) {
+    throw new Error('Faltan los datos públicos necesarios para publicar el curso.');
   }
   const isOfficial = COURSES_LIST.some(item => item.id === course.id);
   const publicRef = doc(db, 'courses', course.id);
@@ -537,7 +540,9 @@ export async function saveTeacherCourse(
       throw new Error('El curso anterior necesita una asignación de propietario antes de editarse.');
     }
     transaction.set(publicRef, {
-      ...getPublicCourseFields(course, teacherCourse.status, ownerUid),
+      ...(teacherCourse.status === 'published' && 'title' in course
+        ? getPublicCourseFields(course, teacherCourse.status, ownerUid)
+        : { ownerUid, status: teacherCourse.status }),
       updatedAt: serverTimestamp(),
     });
     transaction.set(teacherRef, { ownerUid, course: teacherCourse, updatedAt: serverTimestamp() });

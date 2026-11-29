@@ -499,6 +499,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'perfil', label: 'Perfil', icon: User },
     { id: 'cursos', label: 'Mis cursos', icon: BookOpen },
+    { id: 'tareas', label: 'Tareas', icon: CheckCircle2 },
     { id: 'curriculum', label: 'Plan de estudio (Unidades)', icon: Presentation, badge: 'Interactivo' },
     { id: 'marketplace', label: 'Marketplace', icon: ShoppingBag, badge: 'Nuevo' },
     { id: 'calificaciones', label: 'Calificaciones', icon: Award },
@@ -867,6 +868,59 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         >
           <div className="p-3 sm:p-5 space-y-4 max-w-6xl mx-auto w-full">
 
+            {activeMenu === 'tareas' && (
+              <section className="p-4 sm:p-6 rounded-2xl bg-[#060c1c] border border-cyan-500/30 space-y-4">
+                <div>
+                  <h1 className="text-lg font-black text-white">Mis tareas</h1>
+                  <p className="text-xs text-slate-400 mt-1">
+                    Consulta las tareas asignadas en tus cursos y envía tus entregas.
+                  </p>
+                </div>
+                {studentTasks.length === 0 ? (
+                  <p className="p-4 rounded-xl bg-slate-900/60 text-sm text-slate-300">
+                    No tienes tareas asignadas.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {studentTasks.map(task => {
+                      const submission = liveSubmissions.find(
+                        item => item.studentId === student.uid && item.topicId === task.id,
+                      );
+                      return (
+                        <article key={task.id} className="p-4 rounded-xl bg-slate-900/90 border border-slate-800 space-y-2">
+                          <p className="text-xs text-cyan-300">{task.courseTitle}</p>
+                          <h2 className="text-sm font-bold text-white">{task.title}</h2>
+                          <p className="text-xs text-slate-300 whitespace-pre-wrap">{task.description}</p>
+                          {task.rubric && <p className="text-xs text-slate-400">Rúbrica: {task.rubric}</p>}
+                          <p className="text-xs text-amber-300">Vence: {task.dueDate} · {task.points} puntos</p>
+                          {submission ? (
+                            <p className="text-xs font-bold text-emerald-300">
+                              {submission.status === 'graded'
+                                ? `Calificada: ${submission.grade ?? 'Sin nota'}`
+                                : submission.status === 'needs_revision'
+                                  ? 'Necesita revisión'
+                                  : 'Entregada, pendiente de calificación'}
+                            </p>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedTaskForSubmit(task);
+                                setShowTaskSubmitModal(true);
+                              }}
+                              className="btn-gradient-cyan px-3 py-1.5 rounded-lg text-slate-950 font-black text-xs cursor-pointer"
+                            >
+                              Entregar tarea
+                            </button>
+                          )}
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            )}
+
             {/* ============================================================ */}
             {/* VIEW 1: MAIN DASHBOARD OVERVIEW                              */}
             {/* ============================================================ */}
@@ -1062,10 +1116,10 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                         </p>
                       </div>
                     </div>
-                    <span className="text-[10px] text-emerald-400 font-bold flex items-center gap-1 hidden sm:flex">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                      Sincronizado con Docente
-                    </span>
+                    <button type="button" onClick={() => setActiveMenu('tareas')}
+                      className="text-xs font-bold text-cyan-400 hover:text-cyan-300 cursor-pointer">
+                      Ver todas
+                    </button>
                   </div>
 
                   {studentTasks.length === 0 ? (
@@ -1081,7 +1135,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                   ) : (
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                       {studentTasks.map((task) => {
-                        const mySubmission = liveSubmissions.find(s => s.topicId === task.id || s.topicTitle === task.title);
+                        const mySubmission = liveSubmissions.find(s => s.studentId === student.uid && s.topicId === task.id);
                         return (
                           <div key={task.id} className="p-3 rounded-xl bg-slate-900/90 border border-slate-800 hover:border-cyan-500/30 transition-all flex flex-col justify-between space-y-2">
                             <div className="space-y-1">
