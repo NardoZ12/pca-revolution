@@ -30,7 +30,7 @@ export interface TeacherCourse {
   id: string;
   title: string;
   category: string;
-  price: number;
+  price?: number;
   status: 'published' | 'under_review' | 'draft';
   enrolledStudentsCount: number;
   rating: number;
@@ -46,7 +46,7 @@ export interface TeacherCourse {
   certification?: string;
   level: 'Principiante' | 'Intermedio' | 'Avanzado';
   proCaribeEligible: boolean;
-  units: TeacherCurriculumUnit[];
+  units?: TeacherCurriculumUnit[];
 }
 
 export interface TeacherCurriculumUnit {

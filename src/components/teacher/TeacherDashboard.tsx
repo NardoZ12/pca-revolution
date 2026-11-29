@@ -55,6 +55,7 @@ import { createLiveKitSession } from '../../lib/livekitRoom.ts';
 import { watchClassroomParticipants, type ClassroomParticipant } from '../../lib/livekitParticipants.ts';
 import { LiveKitVideo } from '../LiveKitVideo.tsx';
 import { RoomAudioStatus } from '../RoomAudioStatus.tsx';
+import { getTeacherCoursePresentation } from '../../lib/teacherCoursePresentation.ts';
 import { auth, sendEmailVerification } from '../../lib/firebase.ts';
 import { Logo } from '../Logo.tsx';
 import { CourseCurriculumPlayer } from '../CourseCurriculumPlayer.tsx';
@@ -355,13 +356,17 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [liveChatMessage, setLiveChatMessage] = useState('');
+  const [classroomPanelTab, setClassroomPanelTab] = useState<'syllabus' | 'chat' | 'students'>('syllabus');
   const [connectedStudents, setConnectedStudents] = useState<ClassroomParticipant[]>([]);
   const [teacherConnected, setTeacherConnected] = useState(false);
   const [localCameraTrack, setLocalCameraTrack] = useState<Track | null>(null);
-  const [liveChatList, setLiveChatList] = useState<{ sender: string; text: string; time: string }[]>([
-    { sender: 'Nardo Zorrilla', text: 'Buenas tardes profesora Adeyri, listo para la clase.', time: '18:30' },
-    { sender: 'Carla Méndez', text: 'Presente. Tengo el diálogo listo.', time: '18:31' },
-  ]);
+  const [liveChatList, setLiveChatList] = useState<{ sender: string; text: string; time: string }[]>([]);
+  const selectedCourse = courses.find(course => course.id === liveCourseId);
+  const selectedCourseUnits = selectedCourse ? getTeacherCoursePresentation(selectedCourse).units : null;
+  const liveSyllabus = selectedCourseUnits?.length
+    ? selectedCourseUnits.map(unit => ({ title: unit.title, topics: unit.topics.map(topic => topic.title) }))
+    : (catalogCourses.find(course => course.id === liveCourseId)?.syllabus || [])
+        .map(unit => ({ title: unit.module, topics: unit.topics }));
 
   // WebRTC refs
   const teacherVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -411,13 +416,11 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
 
     const unsubClass = liveCourseId ? subscribeToClassroomSession((session) => {
       setIsLiveActive(session.isLive);
-      if (session.chatMessages && session.chatMessages.length > 0) {
-        setLiveChatList(session.chatMessages.map(m => ({
-          sender: m.sender + (m.role === 'teacher' ? ' (Docente)' : ' (Estudiante)'),
-          text: m.text,
-          time: m.time
-        })));
-      }
+      setLiveChatList((session.chatMessages || []).map(m => ({
+        sender: m.sender + (m.role === 'teacher' ? ' (Docente)' : ' (Estudiante)'),
+        text: m.text,
+        time: m.time
+      })));
     }, liveCourseId) : () => {};
 
     return () => {
@@ -648,7 +651,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
     if (chatContainerRef.current) {
       chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
     }
-  }, [liveChatList]);
+  }, [liveChatList, classroomPanelTab]);
 
   const formatRecTime = (sec: number) => {
     const m = Math.floor(sec / 60).toString().padStart(2, '0');
@@ -800,6 +803,10 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
     const publicOriginal = getAllCourses().find(course => course.id === courseId);
     if (!original || !publicOriginal) {
       showToast('No se pudo duplicar este curso. Abre el editor para revisarlo.');
+      return;
+    }
+    if (!getTeacherCoursePresentation(original).canEdit) {
+      showToast('No se puede duplicar: faltan el precio o datos del temario del curso.');
       return;
     }
     const id = `curso-${crypto.randomUUID()}`;
@@ -1094,11 +1101,15 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
 
   // Edit existing course or draft (Requirement 5)
   const handleStartEditCourse = (course: TeacherCourse) => {
+    if (!getTeacherCoursePresentation(course).canEdit || typeof course.price !== 'number') {
+      showToast('No se puede editar: faltan el precio o datos del temario del curso.');
+      return;
+    }
     setEditingCourseId(course.id);
     setNewCourseTitle(course.title);
     setNewCourseSubtitle(course.subtitle || '');
     setNewCourseCategory(course.category);
-    setNewCoursePrice(course.price || 29.99);
+    setNewCoursePrice(course.price);
     setNewCourseLevel(course.level || 'Principiante');
     setNewCourseDuration(course.duration || '8 Semanas (48 horas lectivas)');
     setNewCourseModality('Virtual');
@@ -1406,6 +1417,10 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   const handleAddTopicToCourse = (courseId: string) => {
     const course = courses.find(item => item.id === courseId);
     if (!course) return;
+    if (!getTeacherCoursePresentation(course).canEdit) {
+      showToast('No se puede editar: faltan el precio o datos del temario del curso.');
+      return;
+    }
     handleStartEditCourse(course);
     showToast('Añade el tema en el editor y guarda los cambios.');
   };
@@ -2039,7 +2054,9 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {courses.map((course) => (
+                    {courses.map((course) => {
+                      const presentation = getTeacherCoursePresentation(course);
+                      return (
                       <div 
                         key={course.id}
                         className="bg-[#040e1d] border border-slate-800 rounded-2xl overflow-hidden shadow-lg hover:border-cyan-500/40 transition-all flex flex-col justify-between"
@@ -2067,7 +2084,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                             </div>
 
                             <div className="absolute top-2.5 right-2.5 bg-slate-950/90 border border-cyan-500/30 px-2.5 py-0.5 rounded-lg text-cyan-300 text-xs font-black">
-                              ${course.price.toFixed(2)} USD
+                              {presentation.priceLabel}
                             </div>
                           </div>
 
@@ -2077,9 +2094,14 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                             <p className="text-xs text-slate-400 mt-1 line-clamp-2">{course.description}</p>
 
                             <div className="mt-3 pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-300">
-                              <span>{course.units.length} Unidades</span>
+                              <span>{presentation.units ? `${presentation.units.length} Unidades` : 'Temario no disponible'}</span>
                               <span className="font-semibold text-cyan-400">{course.enrolledStudentsCount} Alumnos</span>
                             </div>
+                            {!presentation.canEdit && (
+                              <p role="status" className="mt-2 text-xs text-amber-300">
+                                Faltan el precio o datos del temario. No se puede editar ni duplicar hasta corregirlos.
+                              </p>
+                            )}
                           </div>
                         </div>
 
@@ -2096,7 +2118,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                                 <span>Añadir Tema</span>
                               </button>
                             </div>
-                            {course.units.map((u) => (
+                            {presentation.units?.map((u) => (
                               <div key={u.id} className="text-[10px]">
                                 <p className="font-semibold text-slate-300 truncate">{u.title}</p>
                                 <div className="pl-2 mt-0.5 space-y-0.5">
@@ -2172,7 +2194,8 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
 
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -3831,21 +3854,55 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                     </div>
                   </div>
 
-                  {/* Connected Students Panel */}
-                  {isLiveActive && (
-                    <div className="bg-[#040e1d] border border-slate-800 rounded-2xl p-4 shadow-lg">
-                      <div className="flex items-center justify-between pb-2 mb-3 border-b border-slate-800">
-                        <h4 className="text-xs font-black uppercase tracking-wider text-cyan-400 flex items-center gap-1.5">
-                          <Users className="w-3.5 h-3.5" />
-                          <span>Estudiantes Conectados</span>
-                        </h4>
-                        <span className="px-2 py-1 rounded-full bg-cyan-500/20 border border-cyan-500/40 text-cyan-300 text-[10px] font-bold">
-                          {connectedStudents.length}
-                        </span>
+                  <aside aria-label="Panel del aula" className="bg-[#040e1d] border border-slate-800 rounded-2xl shadow-lg flex flex-col overflow-hidden h-[500px] lg:h-[min(65vh,600px)]">
+                    <div className="grid grid-cols-3 gap-1 p-2 border-b border-slate-800 bg-slate-900/60">
+                      {([
+                        { id: 'syllabus', label: 'Temario', icon: BookOpen },
+                        { id: 'chat', label: 'Chat', icon: MessageSquare },
+                        { id: 'students', label: `Estudiantes (${connectedStudents.length})`, icon: Users },
+                      ] as const).map(({ id, label, icon: Icon }) => (
+                        <button
+                          key={id}
+                          type="button"
+                          aria-pressed={classroomPanelTab === id}
+                          onClick={() => setClassroomPanelTab(id)}
+                          className={`py-2 px-1 rounded-xl text-[10px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-colors ${
+                            classroomPanelTab === id
+                              ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
+                              : 'text-slate-400 hover:text-white hover:bg-slate-800/50'
+                          }`}
+                        >
+                          <Icon className="w-3.5 h-3.5 shrink-0" />
+                          <span>{label}</span>
+                        </button>
+                      ))}
+                    </div>
+
+                    {classroomPanelTab === 'syllabus' && (
+                      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-4">
+                        <h4 className="text-xs font-black uppercase tracking-wider text-cyan-400">Temario del curso</h4>
+                        {liveSyllabus.length ? liveSyllabus.map((unit, index) => (
+                          <section key={`${index}-${unit.title}`} className="space-y-2">
+                            <h5 className="text-xs font-bold text-slate-200">{unit.title}</h5>
+                            <ul className="space-y-1.5">
+                              {unit.topics.map((topic, topicIndex) => (
+                                <li key={`${topicIndex}-${topic}`} className="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800 text-xs text-slate-300">
+                                  {topic}
+                                </li>
+                              ))}
+                            </ul>
+                          </section>
+                        )) : <p className="text-xs text-slate-400">Este curso todavía no tiene temario disponible.</p>}
                       </div>
-                      
-                      {connectedStudents.length > 0 ? (
-                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                    )}
+
+                    {classroomPanelTab === 'students' && (
+                      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4">
+                        <h4 className="text-xs font-black uppercase tracking-wider text-cyan-400 mb-3">
+                          Estudiantes conectados: {connectedStudents.length}
+                        </h4>
+                        {connectedStudents.length > 0 ? (
+                        <div className="grid grid-cols-2 gap-3">
                           {connectedStudents.map((student) => (
                             <div
                               key={student.identity}
@@ -3887,62 +3944,53 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                             </div>
                           ))}
                         </div>
-                      ) : (
-                        <div className="p-4 text-center">
-                          <p className="text-xs text-slate-400">Esperando estudiantes...</p>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Real-Time Synced Classroom Chat */}
-                  <div className="bg-[#040e1d] border border-slate-800 rounded-2xl p-4 shadow-lg flex flex-col justify-between h-[420px]">
-                    <div>
-                      <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-800">
-                        <h4 className="text-xs font-black uppercase tracking-wider text-cyan-400 flex items-center gap-1.5">
-                          <MessageSquare className="w-3.5 h-3.5" />
-                          <span>Chat de la Clase en Vivo</span>
-                        </h4>
-                        <span className="text-[10px] text-emerald-400 font-bold flex items-center gap-1">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                          Sincronizado
-                        </span>
+                        ) : (
+                          <p className="p-4 text-center text-xs text-slate-400">
+                            {isLiveActive ? 'Esperando estudiantes...' : 'Inicia la clase para ver los estudiantes conectados.'}
+                          </p>
+                        )}
                       </div>
-                      
-                      <div ref={chatContainerRef} className="space-y-2 overflow-y-auto max-h-[290px] pr-1">
-                        {liveChatList.map((c, i) => (
-                          <div key={i} className="p-2.5 rounded-lg bg-slate-900/90 border border-slate-800 text-xs space-y-0.5">
-                            <div className="flex justify-between items-center text-[10px] text-slate-400">
-                              <span className="font-bold text-cyan-300">{c.sender}</span>
-                              <span className="font-mono">{c.time}</span>
+                    )}
+
+                    {classroomPanelTab === 'chat' && (
+                      <div className="flex-1 min-h-0 flex flex-col">
+                        <div ref={chatContainerRef} className="flex-1 min-h-0 space-y-2 overflow-y-auto overscroll-contain p-4">
+                          {liveChatList.length === 0 && (
+                            <p className="text-xs text-slate-400">Los mensajes de la clase aparecerán aquí.</p>
+                          )}
+                          {liveChatList.map((c, i) => (
+                            <div key={i} className="p-2.5 rounded-lg bg-slate-900/90 border border-slate-800 text-xs space-y-0.5">
+                              <div className="flex justify-between items-center text-[10px] text-slate-400">
+                                <span className="font-bold text-cyan-300">{c.sender}</span>
+                                <span className="font-mono">{c.time}</span>
+                              </div>
+                              <p className="text-slate-200 text-xs leading-relaxed">{c.text}</p>
                             </div>
-                            <p className="text-slate-200 text-xs leading-relaxed">{c.text}</p>
-                          </div>
-                        ))}
+                          ))}
+                        </div>
+                        <form
+                          onSubmit={handleSendClassroomChatMessage}
+                          className="flex gap-2 p-3 border-t border-slate-800"
+                        >
+                          <input
+                            type="text"
+                            value={liveChatMessage}
+                            onChange={(e) => setLiveChatMessage(e.target.value)}
+                            placeholder="Escribir mensaje a los alumnos..."
+                            className="flex-1 min-w-0 px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-cyan-400"
+                          />
+                          <button
+                            type="submit"
+                            disabled={isSavingCourse}
+                            className="p-1.5 rounded-lg bg-cyan-500 text-slate-950 font-bold hover:bg-cyan-400 transition-colors cursor-pointer"
+                            title="Enviar mensaje"
+                          >
+                            <Send className="w-3.5 h-3.5" />
+                          </button>
+                        </form>
                       </div>
-                    </div>
-
-                    <form
-                      onSubmit={handleSendClassroomChatMessage}
-                      className="flex gap-2 pt-2 border-t border-slate-800"
-                    >
-                      <input
-                        type="text"
-                        value={liveChatMessage}
-                        onChange={(e) => setLiveChatMessage(e.target.value)}
-                        placeholder="Escribir mensaje a los alumnos..."
-                        className="flex-1 px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-cyan-400"
-                      />
-                      <button
-                        type="submit"
-                        disabled={isSavingCourse}
-                        className="p-1.5 rounded-lg bg-cyan-500 text-slate-950 font-bold hover:bg-cyan-400 transition-colors cursor-pointer"
-                        title="Enviar mensaje"
-                      >
-                        <Send className="w-3.5 h-3.5" />
-                      </button>
-                    </form>
-                  </div>
+                    )}
+                  </aside>
                 </div>
               </div>
             )}

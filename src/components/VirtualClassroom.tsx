@@ -808,7 +808,7 @@ export const VirtualClassroom: React.FC<VirtualClassroomProps> = ({
 
           {/* TAB 1: TEMARIO DIVIDIDO POR UNIDADES Y TEMAS */}
           {activeTab === 'temario' && (
-            <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-4">
               <div className="flex items-center justify-between text-xs text-slate-400 border-b border-slate-800 pb-2">
                 <span>Estructura Oficial del Programa</span>
                 <span className="text-cyan-400 font-bold">{completedTopics} de {totalTopics} temas</span>
@@ -872,7 +872,7 @@ export const VirtualClassroom: React.FC<VirtualClassroomProps> = ({
           {/* TAB 2: LIVE CHAT */}
           {activeTab === 'chat' && (
             <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-              <div ref={chatContainerRef} className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3 flex flex-col">
+              <div ref={chatContainerRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-3 flex flex-col">
                 {chatMessages.length === 0 ? (
                   <div className="flex items-center justify-center h-full text-slate-400 text-xs">
                     Los mensajes aparecerán aquí cuando comience la clase
@@ -911,7 +911,7 @@ export const VirtualClassroom: React.FC<VirtualClassroomProps> = ({
 
           {/* TAB 3: TUTOR IA GEMINI */}
           {activeTab === 'tutor' && (
-            <div className="flex-1 flex flex-col h-full overflow-hidden">
+            <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
               <div className="p-3 bg-cyan-950/20 border-b border-cyan-500/20 text-xs flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-cyan-400 shrink-0" />
                 <span>
@@ -919,7 +919,7 @@ export const VirtualClassroom: React.FC<VirtualClassroomProps> = ({
                 </span>
               </div>
 
-              <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3">
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-3">
                 {tutorMessages.map((msg) => (
                   <div 
                     key={msg.id} 
