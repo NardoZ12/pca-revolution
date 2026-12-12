@@ -59,26 +59,25 @@ const AnimatedCourseCard: React.FC<AnimatedCourseCardProps> = ({ course, index, 
         transitionDelay: `${delayMs}ms`,
       }}
       onClick={() => onSelectCourse(course)}
-      className={`liquid-glass rounded-3xl p-5 sm:p-6 flex flex-col justify-between transition-all duration-700 ease-out border border-cyan-900/30 group relative cursor-pointer ${
+      className={`bg-white rounded-2xl p-4 sm:p-5 flex flex-col justify-between transition-all duration-700 ease-out border border-slate-200 group relative cursor-pointer ${
         isVisible
           ? 'opacity-100 translate-y-0 scale-100 blur-none'
           : 'opacity-0 translate-y-12 scale-[0.97] blur-[2px] pointer-events-none'
-      } hover:scale-[1.015] hover:border-cyan-400/50 hover:bg-cyan-950/20 shadow-xl`}
+      } hover:-translate-y-1 hover:border-cyan-400 shadow-lg shadow-slate-200/60`}
     >
       <div>
         {/* Cover Thumbnail Preview */}
-        <div className="relative rounded-2xl overflow-hidden mb-4 h-44 sm:h-48 border border-cyan-500/20">
+        <div className="relative rounded-xl overflow-hidden mb-5 aspect-video bg-slate-100">
           <img
             src={course.coverImage}
             alt={course.title}
             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
           />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#020713] via-transparent to-black/20 pointer-events-none" />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#060b14]/70 via-transparent to-black/20 pointer-events-none" />
 
           {/* Etiqueta de Certificación Oficial */}
-          <div className="absolute top-3 left-3 bg-cyan-950/95 text-cyan-300 text-[10px] font-bold px-2.5 py-1 rounded-full border border-cyan-400/50 shadow-md flex items-center gap-1 backdrop-blur-md">
-            <Award className="w-3 h-3 text-cyan-400" />
-            <span>Certificación Oficial</span>
+          <div className="absolute top-3 left-3 bg-cyan-50 text-cyan-800 text-[10px] font-bold px-2.5 py-1 rounded-full shadow-md flex items-center gap-1">
+            <span>100% Online</span>
           </div>
 
           {course.badge && (
@@ -98,20 +97,20 @@ const AnimatedCourseCard: React.FC<AnimatedCourseCardProps> = ({ course, index, 
         </div>
 
         {/* Title */}
-        <h3 className="text-lg sm:text-xl font-bold text-white mb-2 leading-snug group-hover:text-cyan-300 transition-colors">
+        <h3 className="text-lg sm:text-xl font-bold text-slate-900 mb-2 leading-snug group-hover:text-cyan-700 transition-colors">
           {course.title}
         </h3>
 
         {/* Description in slate-300 */}
-        <p className="text-slate-300 text-xs sm:text-sm leading-relaxed mb-4 line-clamp-2">
+        <p className="text-slate-600 text-xs sm:text-sm leading-relaxed mb-4 line-clamp-2">
           {course.description}
         </p>
 
         {/* Highlights */}
-        <div className="space-y-1.5 mb-5 pt-2 border-t border-cyan-950/40">
+        <div className="space-y-1.5 mb-5 pt-3 border-t border-slate-100">
           {(Array.isArray(course.highlights) ? course.highlights : []).slice(0, 2).map((h, i) => (
-            <div key={i} className="flex items-center gap-2 text-xs text-slate-300">
-              <Check className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+            <div key={i} className="flex items-center gap-2 text-xs text-slate-600">
+              <Check className="w-3.5 h-3.5 text-cyan-700 shrink-0" />
               <span className="truncate">{h}</span>
             </div>
           ))}
@@ -119,23 +118,23 @@ const AnimatedCourseCard: React.FC<AnimatedCourseCardProps> = ({ course, index, 
       </div>
 
       {/* Bottom Meta & Pricing */}
-      <div className="pt-4 border-t border-cyan-950/40 space-y-3">
-        <div className="flex items-center justify-between text-xs text-slate-400">
+      <div className="pt-4 border-t border-slate-100 space-y-3">
+        <div className="flex items-center justify-between text-xs text-slate-600">
           <div className="flex items-center gap-1.5">
-            <Clock className="w-3.5 h-3.5 text-cyan-400" />
+            <Clock className="w-3.5 h-3.5 text-cyan-700" />
             <span>{course.duration}</span>
           </div>
-          <div className="flex items-center gap-1 font-semibold text-white bg-cyan-950/50 px-2.5 py-0.5 rounded-md border border-cyan-500/20">
-            <span className="text-cyan-300 text-[11px]">Modalidad</span>
-            <span>{course.modality}</span>
+          <div className="flex items-center gap-1 font-semibold text-cyan-800 bg-cyan-50 px-2.5 py-1 rounded-md">
+            <Award className="w-3.5 h-3.5" />
+            <span>Certificación Oficial</span>
           </div>
         </div>
 
         {/* Price & Gold Button: Gratis con Pro Caribe */}
-        <div className="p-2.5 rounded-xl bg-slate-900/80 border border-amber-500/20 space-y-2">
+        <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] uppercase font-bold text-slate-400">{getCoursePriceDisplay(course).label}:</span>
-            <span className="text-sm font-black text-cyan-300">{getCoursePriceDisplay(course).value}</span>
+            <span className="text-[10px] uppercase font-bold text-slate-600">{getCoursePriceDisplay(course).label}:</span>
+            <span className="text-sm font-black text-cyan-800">{getCoursePriceDisplay(course).value}</span>
           </div>
           
           <button
@@ -162,7 +161,7 @@ const AnimatedCourseCard: React.FC<AnimatedCourseCardProps> = ({ course, index, 
             e.stopPropagation();
             onSelectCourse(course);
           }}
-          className="w-full py-2.5 rounded-full btn-gradient-cyan text-slate-950 text-xs font-bold transition-all cursor-pointer shadow-md flex items-center justify-center gap-1.5 active:scale-95"
+          className="w-full py-2.5 rounded-full bg-cyan-700 hover:bg-cyan-600 text-white text-xs font-bold transition-all cursor-pointer shadow-md flex items-center justify-center gap-1.5 active:scale-95"
         >
           <span>Ver cursos</span>
           <ArrowRight className="w-3.5 h-3.5" />
@@ -191,13 +190,12 @@ export const CoursesSection: React.FC<CoursesSectionProps> = ({
     <section className="relative z-20 py-16 sm:py-20 px-4 sm:px-6 max-w-7xl mx-auto selection:bg-cyan-500/30 font-sans">
       {/* Section Header */}
       <div className="text-center mb-10 sm:mb-12">
-        <h2 className="text-3xl sm:text-5xl md:text-6xl font-black text-white tracking-tight mb-4 leading-tight">
-          Construye tu futuro <span className="text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-sky-400">Hoy mismo.</span>
+        <h2 className="text-3xl sm:text-5xl md:text-6xl font-black text-ink-light tracking-tight mb-4 leading-tight">
+          Construye tu futuro <span className="text-transparent bg-clip-text bg-gradient-to-r from-cyan-600 to-blue-600">Hoy mismo.</span>
         </h2>
-        <p className="text-slate-300 max-w-2xl mx-auto text-xs sm:text-sm md:text-base leading-relaxed">
+        <p className="text-copy-light max-w-2xl mx-auto text-sm md:text-base leading-relaxed">
           Punta Cana Academy combina aprendizaje práctico, acompañamiento docente y flexibilidad para preparar a estudiantes y profesionales del turismo, tecnología y negocios.
         </p>
-        <p className="mt-3 text-xs text-amber-300">Las compras, inscripciones y activaciones de membresía están temporalmente suspendidas.</p>
       </div>
 
       {/* Course Cards Preview Grid (Top 3 on Index) */}
@@ -213,13 +211,13 @@ export const CoursesSection: React.FC<CoursesSectionProps> = ({
           />
         ))}
       </div>
-      {error && <p role="alert" className="mb-6 text-center text-sm text-amber-300">{error}</p>}
+      {error && <p role="alert" className="mb-6 text-center text-sm text-red-700">{error}</p>}
 
       {/* Requirement 2: Botón 'Ver más cursos' que lleva a la página dedicada a los cursos */}
       <div className="flex justify-center">
         <button
           onClick={onNavigateCatalog}
-          className="btn-gradient-cyan rounded-full px-8 sm:px-10 py-3.5 sm:py-4 text-slate-950 text-xs sm:text-sm font-extrabold shadow-xl shadow-cyan-500/25 hover:scale-105 active:scale-95 transition-all cursor-pointer flex items-center gap-2.5"
+          className="bg-cyan-700 hover:bg-cyan-600 rounded-full px-8 sm:px-10 py-3.5 sm:py-4 text-white text-xs sm:text-sm font-extrabold shadow-lg shadow-cyan-700/20 hover:scale-105 active:scale-95 transition-all cursor-pointer flex items-center gap-2.5"
         >
           <span>Ver más cursos</span>
           <ArrowRight className="w-4 h-4" />

@@ -1,3 +1,4 @@
+import { strict as assert } from 'node:assert';
 import { before, after, beforeEach, test } from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
@@ -112,6 +113,34 @@ test('solo el propietario puede leer y editar el borrador', async () => {
   await assertFails(getDocs(collection(owner, 'teacher_courses')));
 });
 
+test('el catálogo puede consultar estados sin publicar solo como tombstones mínimos', async () => {
+  const anonymous = environment.unauthenticatedContext().firestore();
+  await environment.withSecurityRulesDisabled(async context => {
+    for (const [id, status] of [
+      ['course-published', 'published'],
+      ['course-draft', 'draft'],
+      ['course-review', 'under_review'],
+      ['course-deleted', 'deleted'],
+    ]) {
+      await setDoc(doc(context.firestore(), 'courses', id), {
+        ownerUid: 'teacher-a',
+        status,
+        ...(status === 'published' ? { title: 'Visible', description: 'Curso público' } : {}),
+      });
+    }
+  });
+
+  const courses = await assertSucceeds(getDocs(query(
+    collection(anonymous, 'courses'),
+    where('status', 'in', ['published', 'draft', 'under_review', 'deleted']),
+  )));
+
+  assert.equal(courses.size, 4);
+  for (const course of courses.docs.filter(item => item.id !== 'course-published')) {
+    assert.deepEqual(Object.keys(course.data()).sort(), ['ownerUid', 'status']);
+  }
+});
+
 test('publicación y eliminación requieren escrituras coherentes y atómicas', async () => {
   const owner = environment.authenticatedContext('teacher-a').firestore();
   const anonymous = environment.unauthenticatedContext().firestore();
@@ -165,7 +194,7 @@ test('las reglas aisladas rechazan el acceso a otras colecciones', async () => {
 
 test('las colecciones académicas respetan matrícula, propietario y rol', async () => {
   const teacher = environment.authenticatedContext('teacher-a', { email_verified: true }).firestore();
-  const student = environment.authenticatedContext('student-a').firestore();
+  const student = environment.authenticatedContext('student-a', { email_verified: true }).firestore();
   const otherStudent = environment.authenticatedContext('student-b').firestore();
   await environment.withSecurityRulesDisabled(async context => {
     const db = context.firestore();
@@ -228,6 +257,58 @@ test('las colecciones académicas respetan matrícula, propietario y rol', async
   await assertFails(setDoc(doc(student, 'payments', 'payment-a'), { amount: 10 }));
 });
 
+test('el currículo publicado solo es legible por el docente y estudiantes matriculados y excluye claves de quiz', async () => {
+  const teacher = environment.authenticatedContext('teacher-a', { email_verified: true }).firestore();
+  const student = environment.authenticatedContext('student-a').firestore();
+  const otherStudent = environment.authenticatedContext('student-b').firestore();
+  await environment.withSecurityRulesDisabled(async context => {
+    const db = context.firestore();
+    await setDoc(doc(db, 'courses', 'course-a'), {
+      id: 'course-a', title: 'Curso', instructor: 'Docente',
+      status: 'published', ownerUid: 'teacher-a',
+    });
+    await setDoc(doc(db, 'teacher_courses', 'course-a'), {
+      ownerUid: 'teacher-a', course: { id: 'course-a', status: 'published' },
+    });
+    await setDoc(doc(db, 'students', 'student-a', 'course_access', 'course-a'), { active: true });
+  });
+
+  const batch = writeBatch(teacher);
+  batch.set(doc(teacher, 'course_curricula', 'course-a'), {
+    courseId: 'course-a', ownerUid: 'teacher-a', activeRevision: 'revision-a',
+    courseTitle: 'Curso', instructorLead: 'Docente', updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(teacher, 'course_curricula', 'course-a', 'revisions', 'revision-a', 'units', 'unit-a'), {
+    id: 'unit-a', title: 'Unidad', description: 'Descripción', order: 0,
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(teacher, 'course_curricula', 'course-a', 'revisions', 'revision-a', 'topics', 'topic-a'), {
+    id: 'topic-a', unitId: 'unit-a', title: 'Lección', durationMinutes: 20,
+    videoUrl: '', slidesUrl: '', slidesCount: 0, pdfUrl: '',
+    hasQuiz: true, hasPractice: true, practiceInstructions: 'Entrega una práctica.',
+    practiceRubric: 'Claridad', updatedAt: serverTimestamp(),
+  });
+  await assertSucceeds(batch.commit());
+
+  await assertSucceeds(getDoc(doc(student, 'course_curricula', 'course-a')));
+  const topics = await assertSucceeds(getDocs(collection(
+    student, 'course_curricula', 'course-a', 'revisions', 'revision-a', 'topics',
+  )));
+  assert.equal(topics.size, 1);
+  assert.deepEqual(Object.keys(topics.docs[0].data()).sort(), [
+    'durationMinutes', 'hasPractice', 'hasQuiz', 'id', 'pdfUrl', 'practiceInstructions',
+    'practiceRubric', 'slidesCount', 'slidesUrl', 'title', 'unitId', 'updatedAt', 'videoUrl',
+  ]);
+  await assertFails(getDoc(doc(otherStudent, 'course_curricula', 'course-a')));
+  await assertFails(getDoc(doc(student, 'teacher_courses', 'course-a')));
+  await assertFails(setDoc(doc(teacher, 'course_curricula', 'course-a', 'revisions', 'revision-a', 'topics', 'unsafe'), {
+    id: 'unsafe', unitId: 'unit-a', title: 'Quiz', durationMinutes: 5,
+    videoUrl: '', slidesUrl: '', slidesCount: 0, pdfUrl: '',
+    hasQuiz: true, hasPractice: false, practiceInstructions: '', practiceRubric: '',
+    correctAnswer: 1, updatedAt: serverTimestamp(),
+  }));
+});
+
 test('el estudiante solo puede leer su propio perfil y editar sus datos personales', async () => {
   const student = environment.authenticatedContext('student-a').firestore();
   const other = environment.authenticatedContext('student-b').firestore();
@@ -263,6 +344,43 @@ test('el estudiante solo puede leer su propio perfil y editar sus datos personal
   await assertFails(updateDoc(ref, { displayName: 'Sin marca de tiempo válida', updatedAt: new Date(0) }));
   await assertFails(deleteDoc(ref));
   await assertFails(setDoc(doc(other, 'students', 'student-b'), { uid: 'student-b' }));
+});
+
+test('el estudiante puede crear su perfil de registro sin asignarse cursos', async () => {
+  const student = environment.authenticatedContext('student-new', {
+    email: 'new@example.test',
+    email_verified: false,
+  }).firestore();
+  await environment.withSecurityRulesDisabled(async context => {
+    await setDoc(doc(context.firestore(), 'courses', 'course-a'), {
+      id: 'course-a',
+      title: 'Curso publicado',
+      status: 'published',
+    });
+  });
+
+  await assertSucceeds(setDoc(doc(student, 'students', 'student-new'), {
+    uid: 'student-new',
+    email: 'new@example.test',
+    role: 'student',
+    displayName: 'Estudiante Nuevo',
+    enrolledCourses: [],
+    pendingCourseId: 'course-a',
+    updatedAt: serverTimestamp(),
+  }));
+  const selfEnrollingStudent = environment.authenticatedContext('student-self-enroll', {
+    email: 'new@example.test',
+    email_verified: false,
+  }).firestore();
+  await assertFails(setDoc(doc(selfEnrollingStudent, 'students', 'student-self-enroll'), {
+    uid: 'student-self-enroll',
+    email: 'new@example.test',
+    role: 'student',
+    displayName: 'Estudiante Nuevo',
+    enrolledCourses: ['course-a'],
+    pendingCourseId: 'course-a',
+    updatedAt: serverTimestamp(),
+  }));
 });
 
 test('un docente pendiente puede crear exactamente su perfil propio', async () => {

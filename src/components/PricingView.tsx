@@ -44,7 +44,6 @@ export const PricingView: React.FC<PricingViewProps> = ({
       features: [
         'Acceso completo a las 2 primeras unidades de temario',
         'Material didáctico, diapositivas descargables y quizzes',
-        'Hasta 2 clases presenciales en campus Friusa',
         'Unidades 3+, chat en vivo y tutoría IA exclusivas en Pro Caribe',
         'Sin permanencia obligatoria, cancela con un clic',
       ],
@@ -64,7 +63,6 @@ export const PricingView: React.FC<PricingViewProps> = ({
         'Tutorías grupales semanales en vivo',
         'Laboratorios prácticos y proyectos corregidos',
         'Certificado digital verificado por cada curso',
-        'Descuento del 15% en talleres presenciales',
       ],
       popular: false,
       buttonText: 'Elegir Estándar',
@@ -76,9 +74,8 @@ export const PricingView: React.FC<PricingViewProps> = ({
       priceYearly: '$15,99/m',
       priceSubtext: isYearly ? 'Facturado anualmente ($191.88/año)' : 'Facturación mensual con garantía',
       badge: 'Más Recomendado',
-      description: 'La experiencia completa: clases presenciales ilimitadas en Friusa, mentoría 1-a-1 y bolsa de empleo.',
+      description: 'Acceso online a cursos, mentoría y recursos académicos.',
       features: [
-        'Pase ilimitado presencial en el campus de Friusa',
         'Acceso total a todos los cursos (Idiomas, Tech, AI, Turismo)',
         'Mentoría individual 1-a-1 quincenal',
         'Acceso prioritario a la bolsa de empleo hotelera y remota',

@@ -4,7 +4,6 @@ import {
   Instagram, 
   Facebook, 
   Linkedin, 
-  MapPin, 
   Mail, 
   Phone,
   Layers,
@@ -43,7 +42,7 @@ export const Footer: React.FC<FooterProps> = ({
   onOpenInstructorPortal,
 }) => {
   return (
-    <footer className="relative z-20 bg-[#020713] text-white border-t border-cyan-900/30 pt-12 sm:pt-16 pb-12 px-4 sm:px-6 selection:bg-cyan-500/30 font-sans">
+    <footer className="relative z-20 bg-surface-dark text-white border-t border-cyan-900/30 pt-12 sm:pt-16 pb-12 px-4 sm:px-6 selection:bg-cyan-500/30 font-sans">
       <div className="max-w-7xl mx-auto">
         {/* Main 4-column Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-8 lg:gap-8 mb-12 sm:mb-16">
@@ -51,7 +50,7 @@ export const Footer: React.FC<FooterProps> = ({
           <div className="lg:col-span-5 space-y-5">
             <Logo size="md" />
             <p className="text-slate-300 text-xs sm:text-sm leading-relaxed max-w-md">
-              La academia híbrida más moderna del Caribe. Aprende inglés y tecnología con clases presenciales en Friusa o desde cualquier lugar del mundo.
+              Aprende inglés y tecnología online desde cualquier lugar.
             </p>
 
             {/* Social Icons: Instagram, Facebook, LinkedIn */}
@@ -195,23 +194,12 @@ export const Footer: React.FC<FooterProps> = ({
             </ul>
           </div>
 
-          {/* Column 4: Visítanos (3 cols) with updated phone +1 809 963-1185 and email info@puntacanaacademy.com */}
+          {/* Column 4: Contacto */}
           <div className="lg:col-span-3 space-y-3 sm:space-y-4">
             <h4 className="text-sm sm:text-base font-bold text-white tracking-wide">
-              Visítanos
+              Contacto
             </h4>
             <ul className="space-y-3 text-xs sm:text-sm text-slate-300">
-              <li className="flex items-start gap-2.5">
-                <MapPin className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />
-                <button
-                  onClick={onNavigateContact}
-                  className="text-left leading-snug hover:text-cyan-400 transition-colors"
-                >
-                  Av. Estados Unidos 41201<br />
-                  Plaza Doña Belgica, Local L5<br />
-                  Segundo Nivel, Punta Cana 23000
-                </button>
-              </li>
               <li className="flex items-center gap-2.5">
                 <Mail className="w-4 h-4 text-cyan-400 shrink-0" />
                 <a
@@ -315,7 +303,7 @@ export const Footer: React.FC<FooterProps> = ({
               onClick={onNavigateContact}
               className="hover:text-white transition-colors cursor-pointer"
             >
-              Contacto Friusa
+              Contacto
             </button>
             {onOpenInstructorPortal && (
               <>

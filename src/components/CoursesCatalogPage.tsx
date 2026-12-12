@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { motion } from 'motion/react';
 import { Course, getCoursePriceDisplay, useCourseCatalog } from '../data/coursesData.ts';
 import { Logo } from './Logo.tsx';
 import { Footer } from './Footer.tsx';
@@ -49,9 +50,9 @@ export const CoursesCatalogPage: React.FC<CoursesCatalogPageProps> = ({
   });
 
   return (
-    <div className="min-h-screen bg-[#020713] text-white selection:bg-cyan-500/30 font-sans">
+    <div className="min-h-screen bg-gradient-to-b from-[#0a1424] via-[#0d1a2e] to-[#060b14] text-white selection:bg-cyan-500/30 font-sans">
       {/* Top Header */}
-      <header className="sticky top-0 z-40 px-3 sm:px-6 py-3 sm:py-4 backdrop-blur-xl bg-[#020713]/85 border-b border-cyan-950/40">
+      <header className="sticky top-0 z-40 px-3 sm:px-6 py-3 sm:py-4 backdrop-blur-xl bg-[#060b14]/70 border-b border-cyan-950/40">
         <div className="max-w-7xl mx-auto flex items-center justify-between">
           <div className="flex items-center gap-2 sm:gap-6">
             <button
@@ -89,17 +90,21 @@ export const CoursesCatalogPage: React.FC<CoursesCatalogPageProps> = ({
 
       {/* Hero Header */}
       <div className="relative py-14 sm:py-20 px-4 sm:px-6 text-center overflow-hidden border-b border-cyan-950/40">
-        <div className="absolute inset-0 bg-gradient-to-b from-cyan-950/20 via-transparent to-[#020713] pointer-events-none" />
-        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[550px] h-[300px] bg-cyan-500/10 blur-[140px] rounded-full pointer-events-none" />
+        <div className="absolute inset-0 tex-grid [mask-image:radial-gradient(ellipse_at_center,black,transparent_75%)] pointer-events-none" />
+        <div className="absolute inset-0 bg-gradient-to-b from-cyan-950/20 via-transparent to-transparent pointer-events-none" />
+        <motion.div
+          className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[550px] h-[300px] bg-cyan-500/20 blur-[140px] rounded-full pointer-events-none"
+          animate={{ scale: [1, 1.2, 1], opacity: [0.6, 1, 0.6] }}
+          transition={{ duration: 8, repeat: Infinity, ease: 'easeInOut' }}
+        />
 
         <div className="relative z-10 max-w-3xl mx-auto">
           <h1 className="text-3xl sm:text-5xl md:text-6xl font-black text-white tracking-tight mb-4">
             Catálogo Oficial de <span className="text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-sky-400">Cursos</span>
           </h1>
           <p className="text-slate-300 text-xs sm:text-sm md:text-base leading-relaxed max-w-2xl mx-auto">
-            Explora todos nuestros programas con certificación oficial avalada. Modalidad presencial en nuestra sede de Friusa (Plaza Doña Bélgica) y campus virtual interactivo.
+            Explora nuestros programas online en el campus virtual.
           </p>
-          <p className="mt-3 text-xs text-amber-300">Las compras, inscripciones y activaciones de membresía están temporalmente suspendidas.</p>
         </div>
       </div>
 
@@ -139,11 +144,16 @@ export const CoursesCatalogPage: React.FC<CoursesCatalogPageProps> = ({
         {error && <p role="alert" className="mb-6 text-sm text-amber-300">{error}</p>}
         {/* All Courses Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-16">
-          {filteredCourses.map((course) => (
-            <div
+          {filteredCourses.map((course, index) => (
+            <motion.div
               key={course.id}
               onClick={() => onSelectCourse(course)}
-              className="liquid-glass rounded-3xl p-5 sm:p-6 flex flex-col justify-between border border-cyan-900/30 group relative cursor-pointer hover:border-cyan-400/50 hover:bg-cyan-950/20 shadow-xl transition-all"
+              initial={{ opacity: 0, y: 36, scale: 0.97 }}
+              whileInView={{ opacity: 1, y: 0, scale: 1 }}
+              whileHover={{ y: -8 }}
+              viewport={{ once: true, margin: '-40px' }}
+              transition={{ duration: 0.55, delay: (index % 3) * 0.08, ease: [0.22, 1, 0.36, 1] }}
+              className="shine rounded-3xl p-5 sm:p-6 flex flex-col justify-between border border-sky-300/20 bg-[#1b2a40] tex-card group relative z-10 cursor-pointer hover:border-cyan-300/60 hover:shadow-[0_20px_50px_-15px_rgba(34,211,238,0.35)] shadow-xl transition-[border-color,box-shadow]"
             >
               <div>
                 {/* Cover Thumbnail Preview */}
@@ -153,7 +163,7 @@ export const CoursesCatalogPage: React.FC<CoursesCatalogPageProps> = ({
                     alt={course.title}
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                   />
-                  <div className="absolute inset-0 bg-gradient-to-t from-[#020713] via-transparent to-black/20 pointer-events-none" />
+                  <div className="absolute inset-x-0 bottom-0 h-1/3 bg-gradient-to-t from-black/45 to-transparent pointer-events-none" />
 
                   {/* Etiqueta de Certificación Oficial */}
                   <div className="absolute top-3 left-3 bg-cyan-950/95 text-cyan-300 text-[10px] font-bold px-2.5 py-1 rounded-full border border-cyan-400/50 shadow-md flex items-center gap-1 backdrop-blur-md">
@@ -204,7 +214,7 @@ export const CoursesCatalogPage: React.FC<CoursesCatalogPageProps> = ({
                   </div>
                   <div className="flex items-center gap-1 font-semibold text-white bg-cyan-950/50 px-2.5 py-0.5 rounded-md border border-cyan-500/20">
                     <span className="text-cyan-300 text-[11px]">Modalidad</span>
-                    <span>{course.modality}</span>
+                    <span>100% Online</span>
                   </div>
                 </div>
 
@@ -241,7 +251,7 @@ export const CoursesCatalogPage: React.FC<CoursesCatalogPageProps> = ({
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
-            </div>
+            </motion.div>
           ))}
         </div>
 

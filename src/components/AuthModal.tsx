@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { 
   getStudentProfile, 
+  saveStudentProfile,
   StudentProfile, 
   auth, 
   googleProvider, 
@@ -42,6 +43,7 @@ import {
   capturePayPalOrder 
 } from '../lib/paypal.ts';
 import { SecurityBadges } from './SecurityBadges.tsx';
+import { useCourseCatalog } from '../data/coursesData.ts';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -70,6 +72,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [selectedCourseId, setSelectedCourseId] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
@@ -92,6 +95,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [isLoading, setIsLoading] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const { courses: catalogCourses } = useCourseCatalog();
+  const selectableCourses = catalogCourses.filter(course =>
+    course.status !== 'deleted' && course.status !== 'draft' && course.status !== 'under_review'
+  );
 
   // Sync initial props
   useEffect(() => {
@@ -105,6 +112,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   }, [isOpen, initialMode, initialEmail]);
 
+  useEffect(() => {
+    if (!isOpen || mode !== 'signup' || !selectableCourses.length) return;
+    const targetCourse = selectableCourses.find(course =>
+      course.id === targetPlanOrCourse || course.title === targetPlanOrCourse
+    );
+    if (!selectedCourseId || !selectableCourses.some(course => course.id === selectedCourseId)) {
+      setSelectedCourseId(targetCourse?.id || selectableCourses[0].id);
+    }
+  }, [isOpen, mode, targetPlanOrCourse, selectableCourses, selectedCourseId]);
+
   // Keep cardholder name in sync with name
   useEffect(() => {
     if (name && !cardholderName) {
@@ -112,12 +129,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   }, [name, cardholderName]);
 
-  // Password rules validation (Req 5: Confirmación de contraseña y caracteres especiales)
   const hasMinLength = password.length >= 8;
-  const hasSpecialChar = /[!@#$%^&*(),.?":{}|<>]/.test(password);
-  const hasUpperCase = /[A-Z]/.test(password);
   const passwordsMatch = password.length > 0 && confirmPassword.length > 0 && password === confirmPassword;
-  const isPasswordValid = hasMinLength && hasSpecialChar && (mode === 'signin' || passwordsMatch);
 
   // Target item details & real charge amounts (PayPal requires amount > 0.00)
   const displayedTitle = targetPlanOrCourse || 'Membresía Pro Caribe - Acceso Total';
@@ -125,8 +138,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const chargeAmountToday = `$${effectivePriceNumeric.toFixed(2)} USD`;
   const isFreeTrial = paymentOption === 'trial';
 
-  // Handle Step 1: Account submission (Directly advances to Payment/Activation)
-  const handleAccountSubmit = (e: React.FormEvent) => {
+  const handleAccountSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
 
@@ -140,7 +152,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       return;
     }
 
-    // Signup validation
     if (!name.trim()) {
       setFormError('Por favor ingresa tu nombre completo.');
       return;
@@ -149,24 +160,57 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setFormError('Por favor ingresa un correo electrónico válido.');
       return;
     }
-    if (!phone.trim()) {
-      setFormError('Por favor ingresa tu número de teléfono / WhatsApp.');
+    if (!selectedCourseId || !selectableCourses.some(course => course.id === selectedCourseId)) {
+      setFormError('Selecciona el curso al que perteneces.');
       return;
     }
     if (!hasMinLength) {
       setFormError('La contraseña debe tener al menos 8 caracteres.');
       return;
     }
-    if (!hasSpecialChar) {
-      setFormError('La contraseña debe contener al menos un carácter especial (!@#$%...).');
-      return;
-    }
-    if (!passwordsMatch) {
-      setFormError('Las contraseñas no coinciden. Por favor verifícalas.');
-      return;
-    }
+    await handleStudentSignUp();
+  };
 
-    setFormError('Los nuevos registros están temporalmente suspendidos mientras verificamos la seguridad del proceso de pago.');
+  const handleStudentSignUp = async () => {
+    setIsLoading(true);
+    let accountCreated = false;
+    try {
+      const email = identifier.trim().toLowerCase();
+      const { user } = await createUserWithEmailAndPassword(auth, email, password);
+      accountCreated = true;
+      await saveStudentProfile({
+        uid: user.uid,
+        email,
+        displayName: name.trim(),
+        role: 'student',
+        enrolledCourses: [],
+        pendingCourseId: selectedCourseId,
+        phone: phone.trim() || undefined,
+      });
+      await sendEmailVerification(user);
+      await fbSignOut(auth);
+      setPassword('');
+      setConfirmPassword('');
+      setMode('signin');
+      setSuccessMessage('Cuenta creada. Confirma tu correo desde el enlace que te enviamos y luego inicia sesión. Para activar el curso necesitarás un código de estudiante.');
+    } catch (error: unknown) {
+      console.warn('No se pudo completar el registro del estudiante:', error);
+      if (accountCreated) {
+        try {
+          await fbSignOut(auth);
+        } catch (signOutError) {
+          console.warn('No se pudo cerrar la sesión de registro:', signOutError);
+        }
+        setMode('signin');
+        setFormError('La cuenta se creó, pero no se completó el perfil o el envío del correo. Inicia sesión para volver a solicitar la verificación.');
+      } else if (error instanceof FirebaseError && error.code === 'auth/email-already-in-use') {
+        setFormError('Ya existe una cuenta con ese correo. Inicia sesión o restablece tu contraseña.');
+      } else {
+        setFormError('No se pudo crear la cuenta. Revisa los datos e inténtalo de nuevo.');
+      }
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   const handleCreateExistingAccess = async () => {
@@ -177,8 +221,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setFormError('Ingresa el correo que utilizabas en la academia.');
       return;
     }
-    if (!hasMinLength || !hasSpecialChar || !passwordsMatch) {
-      setFormError('La contraseña debe tener al menos 8 caracteres, un símbolo y coincidir con la confirmación.');
+    if (!hasMinLength || !passwordsMatch) {
+      setFormError('La contraseña debe tener al menos 8 caracteres y coincidir con la confirmación.');
       return;
     }
 
@@ -195,7 +239,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setPassword('');
       setConfirmPassword('');
       setMode('signin');
-      setSuccessMessage('Revisa tu correo y verifica la dirección. Luego contacta a la academia para recuperar tu perfil.');
+      setSuccessMessage('Confirma tu correo y luego inicia sesión. Si no había un perfil asociado, podrás completarlo y seleccionar tu curso desde la plataforma.');
     } catch (error: unknown) {
       console.warn('No se pudo crear el acceso para la cuenta existente:', error);
       if (accountCreated) {
@@ -393,22 +437,57 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
       const { user } = await signInWithEmailAndPassword(auth, cleanEmail, password);
 
-      const profile = await getStudentProfile(user.uid);
-      if (!profile) {
-        if (!user.emailVerified) {
-          try {
-            await sendEmailVerification(user);
-          } finally {
-            await fbSignOut(auth);
-          }
-          setFormError('Para recuperar tu cuenta anterior, verifica el correo que acabamos de enviarte e inicia sesión de nuevo.');
-          return;
+      if (!user.emailVerified) {
+        try {
+          await sendEmailVerification(user);
+        } finally {
+          await fbSignOut(auth);
         }
-        await fbSignOut(auth);
-        setFormError('Tu correo está verificado, pero tu perfil anterior aún requiere una recuperación segura. Contacta a la academia.');
+        setFormError('Confirma tu correo desde el enlace que te enviamos y vuelve a iniciar sesión.');
         return;
       }
 
+      const savedProfile = await getStudentProfile(user.uid);
+      if (savedProfile && (savedProfile.uid !== user.uid || savedProfile.role !== 'student' ||
+          savedProfile.email?.trim().toLowerCase() !== (user.email || cleanEmail).trim().toLowerCase())) {
+        await fbSignOut(auth);
+        throw new Error('El perfil no coincide con la cuenta autenticada.');
+      }
+      const profile: StudentProfile = savedProfile
+        ? {
+            ...savedProfile,
+            uid: user.uid,
+            email: user.email || cleanEmail,
+            displayName: savedProfile.displayName || user.displayName || 'Estudiante',
+            role: 'student',
+            plan: savedProfile.plan || 'free_trial',
+            enrolledCourses: Array.isArray(savedProfile.enrolledCourses) ? savedProfile.enrolledCourses : [],
+            attendanceRate: Number.isFinite(savedProfile.attendanceRate) ? savedProfile.attendanceRate : 0,
+            averageGrade: Number.isFinite(savedProfile.averageGrade) ? savedProfile.averageGrade : 0,
+            completedLessons: Array.isArray(savedProfile.completedLessons) ? savedProfile.completedLessons : [],
+            completedExams: Number.isFinite(savedProfile.completedExams) ? savedProfile.completedExams : 0,
+          }
+        : {
+            uid: user.uid,
+            email: user.email || cleanEmail,
+            displayName: user.displayName || 'Estudiante',
+            role: 'student',
+            plan: 'free_trial',
+            enrolledCourses: [],
+            attendanceRate: 0,
+            averageGrade: 0,
+            completedLessons: [],
+            completedExams: 0,
+          };
+      if (!savedProfile) {
+        await saveStudentProfile({
+          uid: profile.uid,
+          email: profile.email,
+          displayName: profile.displayName,
+          role: 'student',
+          enrolledCourses: [],
+        });
+      }
       localStorage.setItem('pca_active_student', JSON.stringify(profile));
 
       setIsLoading(false);
@@ -502,18 +581,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
             <h3 className="text-xl sm:text-2xl font-black leading-tight tracking-tight">
               {mode === 'signup' 
-                ? (signupStep === 'payment' ? 'Activa tu acceso de 12 días.' : 'Empieza tu formación hoy.') 
+                ? (signupStep === 'payment' ? 'Confirma tu correo.' : 'Crea tu acceso de estudiante.')
                 : 'Aprende con calma. Crece sin límites.'}
             </h3>
             
             <p className="text-slate-300 text-xs leading-relaxed">
-              Tu acceso unificado a las aulas presenciales en Friusa y al campus virtual de Punta Cana Academy con 12 días de prueba gratis.
+              {mode === 'signup'
+                ? 'Regístrate, confirma tu correo y usa el código de matrícula que te entregó la academia para activar tu curso.'
+                : 'Accede al campus virtual de Punta Cana Academy con tu cuenta de estudiante.'}
             </p>
 
             {/* Testimonial Quote */}
             <div className="liquid-glass rounded-xl p-3 border border-cyan-500/20 backdrop-blur-md">
               <p className="text-xs text-slate-200 italic leading-relaxed mb-2">
-                &ldquo;La combinación de clases presenciales en Friusa y acceso digital me permitió dominar el inglés de hotelería en tiempo récord.&rdquo;
+                Aprende desde cualquier lugar con nuestro campus virtual.
               </p>
               <div className="flex items-center justify-between">
                 <div>
@@ -527,12 +608,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </div>
           </div>
 
-          {/* Bottom Friusa Location Footer */}
+          {/* Campus footer */}
           <div className="relative z-10 pt-3 border-t border-slate-800 text-slate-400 text-xs">
             <div className="text-[11px] text-cyan-400 font-bold uppercase tracking-wider mb-1 flex items-center gap-1">
-              <span>Sede Presencial en Friusa</span>
+              <span>Campus virtual</span>
             </div>
-            <p className="text-[11px] leading-tight">Plaza Doña Bélgica, Local L5, Segundo Nivel, Punta Cana</p>
+            <p className="text-[11px] leading-tight">Formación 100% online</p>
           </div>
         </div>
 
@@ -563,7 +644,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               </div>
 
               <span className="bg-cyan-50 text-cyan-700 text-[10px] font-bold px-2 py-0.5 rounded-full border border-cyan-200 shrink-0">
-                12 Días Gratis
+                {mode === 'signup' ? 'Matrícula con código' : 'Portal estudiantil'}
               </span>
             </div>
 
@@ -600,12 +681,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               <div className="flex items-center justify-between mb-3 text-[11px] font-bold text-gray-500 border-b border-gray-100 pb-2">
                 <div className={`flex items-center gap-1.5 ${signupStep === 'account' ? 'text-cyan-600 font-extrabold' : 'text-gray-400'}`}>
                   <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] ${signupStep === 'account' ? 'bg-cyan-600 text-white' : 'bg-gray-200 text-gray-600'}`}>1</span>
-                  <span>Datos de Cuenta</span>
+                  <span>Datos y curso</span>
                 </div>
                 <span className="text-gray-300 font-bold">→</span>
                 <div className={`flex items-center gap-1.5 ${signupStep === 'payment' ? 'text-cyan-600 font-extrabold' : 'text-gray-400'}`}>
                   <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] ${signupStep === 'payment' ? 'bg-cyan-600 text-white' : 'bg-gray-200 text-gray-600'}`}>2</span>
-                  <span>Activación y Pago ($0.00)</span>
+                  <span>Verificación por correo</span>
                 </div>
               </div>
             )}
@@ -623,7 +704,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               <>
                 {mode === 'recover_access' && (
                   <p className="mb-3 text-xs text-gray-600">
-                    Si ya eras estudiante, crea un acceso y verifica tu correo. La recuperación de tu perfil requiere revisión por la academia; no se crea una matrícula nueva.
+                    Si ya eras estudiante, crea o recupera tu acceso, confirma el correo y luego usa el código de matrícula para activar tu curso.
                   </p>
                 )}
                 <form onSubmit={handleAccountSubmit} className="space-y-2.5">
@@ -669,18 +750,39 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   {mode === 'signup' && (
                     <div>
                       <label className="block text-xs font-bold text-gray-700 mb-0.5">
-                        Teléfono / WhatsApp *
+                        Teléfono / WhatsApp (opcional)
                       </label>
                       <div className="relative flex items-center">
                         <Phone className="absolute left-3 w-4 h-4 text-gray-400" />
                         <input
                           type="tel"
-                          required
                           value={phone}
                           onChange={(e) => setPhone(e.target.value)}
                           placeholder="+1 (829) 000-0000"
                           className="w-full pl-9 pr-3 py-1.5 sm:py-2 rounded-lg border border-gray-300 text-xs sm:text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent transition-all"
                         />
+                      </div>
+                    </div>
+                  )}
+
+                  {mode === 'signup' && (
+                    <div>
+                      <label className="block text-xs font-bold text-gray-700 mb-0.5">
+                        Curso al que perteneces *
+                      </label>
+                      <div className="relative flex items-center">
+                        <GraduationCap className="absolute left-3 w-4 h-4 text-gray-400 pointer-events-none" />
+                        <select
+                          required
+                          value={selectedCourseId}
+                          onChange={(event) => setSelectedCourseId(event.target.value)}
+                          className="w-full pl-9 pr-3 py-1.5 sm:py-2 rounded-lg border border-gray-300 text-xs sm:text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+                        >
+                          <option value="" disabled>Selecciona tu curso</option>
+                          {selectableCourses.map(course => (
+                            <option key={course.id} value={course.id}>{course.title}</option>
+                          ))}
+                        </select>
                       </div>
                     </div>
                   )}
@@ -692,7 +794,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         Contraseña *
                       </label>
                       {mode === 'signup' && (
-                        <span className="text-[10px] text-gray-500">Mínimo 8 carac. y símbolo</span>
+                        <span className="text-[10px] text-gray-500">Mínimo 8 caracteres</span>
                       )}
                     </div>
                     <div className="relative flex items-center">
@@ -746,7 +848,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   </div>
 
                   {/* Confirm Password field in Signup mode (Req 5) */}
-                  {(mode === 'signup' || mode === 'recover_access') && (
+                  {mode === 'recover_access' && (
                     <div>
                       <label className="block text-xs font-bold text-gray-700 mb-0.5">
                         Confirmar Contraseña *
@@ -776,10 +878,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                           <CheckCircle2 className={`w-3 h-3 ${hasMinLength ? 'text-emerald-500' : 'text-gray-300'}`} />
                           Mín. 8 caracteres
                         </span>
-                        <span className={`flex items-center gap-1 ${hasSpecialChar ? 'text-emerald-600 font-bold' : 'text-gray-400'}`}>
-                          <CheckCircle2 className={`w-3 h-3 ${hasSpecialChar ? 'text-emerald-500' : 'text-gray-300'}`} />
-                          Carácter especial (!@#$%)
-                        </span>
                         <span className={`flex items-center gap-1 col-span-2 ${passwordsMatch ? 'text-emerald-600 font-bold' : 'text-gray-400'}`}>
                           <CheckCircle2 className={`w-3 h-3 ${passwordsMatch ? 'text-emerald-500' : 'text-gray-300'}`} />
                           Las contraseñas coinciden
@@ -799,7 +897,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     ) : (
                       <>
                         <LogIn className="w-4 h-4" />
-                        <span>{mode === 'signin' ? 'Iniciar Sesión' : mode === 'recover_access' ? 'Crear acceso y verificar correo' : 'Continuar al Pago e Inscripción'}</span>
+                        <span>{mode === 'signin' ? 'Iniciar Sesión' : mode === 'recover_access' ? 'Crear acceso y verificar correo' : 'Crear cuenta y verificar correo'}</span>
                       </>
                     )}
                   </button>
@@ -929,7 +1027,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   </div>
                   <div className="text-[10px] text-gray-500 mt-1">
                     {paymentOption === 'full' 
-                      ? 'Inscripción activa con acceso ilimitado a clases presenciales, campus virtual y aula en vivo.'
+                      ? 'Inscripción activa con acceso al campus virtual y aula en vivo.'
                       : 'Verificación de seguridad con PayPal para activar tus 12 días de campus virtual.'}
                   </div>
                 </div>
@@ -1128,7 +1226,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </div>
 
             <p className="text-[10px] text-gray-400">
-              Pago 100% encriptado SSL de 256 bits · Punta Cana Academy Friusa
+              Pago 100% encriptado SSL de 256 bits · Punta Cana Academy
             </p>
           </div>
         </div>

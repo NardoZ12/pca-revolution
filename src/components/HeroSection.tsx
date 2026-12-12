@@ -112,7 +112,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
   };
 
   return (
-    <div className="relative min-h-[92vh] md:min-h-screen bg-[#020713] overflow-hidden flex flex-col justify-between selection:bg-cyan-500/30 font-sans">
+    <div className="relative min-h-[92vh] md:min-h-screen bg-surface-dark overflow-hidden flex flex-col justify-between selection:bg-cyan-500/30 font-sans">
       {/* Background Looping Video with 17% crop translation */}
       <video
         ref={videoRef}
@@ -121,8 +121,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
         loop
         playsInline
         preload="metadata"
-        poster="/assets/aistudio/image_0911676e.png"
-        className="absolute inset-0 w-full h-full object-cover md:translate-y-[17%] pointer-events-none"
+        className="absolute inset-0 w-full h-full object-cover md:translate-y-[17%] pointer-events-none opacity-40"
         style={{ opacity: 1 }}
       >
         <source
@@ -132,8 +131,9 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
       </video>
 
       {/* Cinematic dark blue vignette overlay with cyan light leaks */}
-      <div className="absolute inset-0 pointer-events-none bg-gradient-to-b from-[#020713]/85 via-[#020713]/40 to-[#020713]" />
-      <div className="absolute top-1/4 left-1/2 -translate-x-1/2 w-[320px] sm:w-[600px] h-[300px] bg-cyan-500/10 blur-[130px] rounded-full pointer-events-none" />
+      <div className="absolute inset-0 pointer-events-none bg-gradient-to-b from-[#060b14]/90 via-[#060b14]/80 to-[#060b14]" />
+      <div className="absolute inset-0 pointer-events-none tex-grid [mask-image:radial-gradient(ellipse_at_center,black,transparent_75%)]" />
+      <div className="absolute top-1/4 right-0 w-[320px] sm:w-[600px] h-[400px] bg-cyan-500/20 blur-[130px] rounded-full pointer-events-none" />
 
       {/* Navigation bar with centered logo in mobile and removed outside Inscribirse button */}
       <header className="relative z-30 px-3 sm:px-6 py-4 sm:py-6 w-full">
@@ -316,12 +316,13 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
       </header>
 
       {/* Hero content area */}
-      <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 sm:px-6 py-6 sm:py-12 text-center md:-translate-y-[6%]">
-        <h1 className="text-4xl sm:text-6xl md:text-7xl lg:text-8xl font-black text-white mb-4 sm:mb-6 tracking-tight drop-shadow-2xl select-none uppercase max-w-4xl leading-tight">
-          ES TIEMPO DE <span className="text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-sky-400">CRECER</span>
+      <main className="relative z-10 flex-1 w-full max-w-7xl mx-auto grid lg:grid-cols-2 items-center gap-10 lg:gap-16 px-5 sm:px-6 pt-10 pb-24 lg:pb-32">
+        <div className="text-center lg:text-left">
+        <h1 className="text-4xl sm:text-6xl lg:text-7xl xl:text-8xl font-black text-white mb-4 sm:mb-6 tracking-tight drop-shadow-2xl select-none uppercase leading-tight">
+          ES TIEMPO DE <span className="text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-blue-500">CRECER</span>
         </h1>
 
-        <div className="max-w-xl w-full space-y-4 px-2 sm:px-0">
+        <div className="max-w-xl w-full space-y-4 mx-auto lg:mx-0">
           {/* Email input bar with cyan liquid glass border */}
           <form
             onSubmit={handleSubscribe}
@@ -355,12 +356,12 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
           )}
 
           {/* Subtitle text in slate-300 */}
-          <p className="text-slate-300 text-xs sm:text-sm leading-relaxed px-2 sm:px-4 font-normal max-w-lg mx-auto">
+          <p className="text-slate-300 text-sm sm:text-base leading-relaxed font-normal max-w-lg mx-auto lg:mx-0">
             Punta Cana Academy combina aprendizaje práctico, acompañamiento docente y flexibilidad para preparar a estudiantes y profesionales del turismo, tecnología y negocios.
           </p>
 
           {/* Botón Obtén una prueba gratis (leads to sign-up registration) */}
-          <div className="pt-2 sm:pt-4 flex justify-center">
+          <div className="pt-2 sm:pt-4 flex justify-center lg:justify-start">
             <button
               onClick={() => onOpenSignUp()}
               className="btn-gradient-cyan rounded-full px-7 sm:px-9 py-3 sm:py-3.5 text-slate-950 text-xs sm:text-sm font-extrabold shadow-xl shadow-cyan-500/25 hover:scale-105 active:scale-95 transition-all cursor-pointer flex items-center gap-2"
@@ -368,6 +369,22 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
               <span>Obtén una prueba gratis</span>
               <ArrowRight className="w-4 h-4" />
             </button>
+          </div>
+        </div>
+        </div>
+        <div className="relative max-w-xl w-full mx-auto animate-float">
+          <div className="absolute -inset-4 bg-cyan-500/20 blur-3xl rounded-full" />
+          <div className="relative overflow-hidden rounded-2xl border border-cyan-300/30 shadow-2xl shadow-cyan-950/50">
+            <img
+              src="https://images.unsplash.com/photo-1522202176988-66273c2fd55f?auto=format&fit=crop&w=1200&q=80"
+              alt="Estudiantes colaborando en un espacio de aprendizaje"
+              className="w-full aspect-[4/3] object-cover"
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-surface-dark/80 via-transparent to-transparent" />
+            <div className="absolute bottom-4 left-4 right-4 sm:bottom-6 sm:left-6 sm:right-6 rounded-2xl border border-white/20 bg-slate-950/70 backdrop-blur-md p-4 flex flex-wrap gap-x-8 gap-y-2 text-sm font-bold text-white">
+              <span>Aprendizaje práctico</span>
+              <span className="text-cyan-300">Acompañamiento docente</span>
+            </div>
           </div>
         </div>
       </main>

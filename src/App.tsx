@@ -31,7 +31,6 @@ import { LoadingScreen } from './components/LoadingScreen.tsx';
 import { Course, COURSES_LIST, getAllCourses, useCourseCatalog } from './data/coursesData.ts';
 import { StudentProfile, auth, fbSignOut, onAuthStateChanged, getStudentProfile, getInstructorProfileFromFirestore } from './lib/firebase.ts';
 import { subscribeToVerifiedCourseAccess } from './lib/verifiedCourseAccess.ts';
-import { isFeatureEnabled } from './lib/featureFlags.ts';
 import { Layers, GraduationCap, CreditCard, LogIn, ChevronDown } from 'lucide-react';
 import { TeacherLandingPage } from './components/teacher/TeacherLandingPage.tsx';
 import { TeacherDashboard } from './components/teacher/TeacherDashboard.tsx';
@@ -42,7 +41,7 @@ import { hasEnrolledClassroom } from './lib/enrolledClassrooms.ts';
 
 type ActivePage = 'home' | 'courses' | 'about' | 'contact' | 'faq' | 'privacy' | 'terms' | 'careers' | 'help' | 'dashboard' | 'classroom' | 'curriculum';
 
-const verifiedEnrollmentsEnabled = isFeatureEnabled(import.meta.env.VITE_ENABLE_VERIFIED_ENROLLMENTS);
+const verifiedEnrollmentsEnabled = true;
 
 export default function App() {
   const navigate = useNavigate();
@@ -88,6 +87,16 @@ export default function App() {
   }>({ isOpen: false, mode: 'signup' });
 
   useEffect(() => {
+    if (!selectedCourse) return;
+    const latestCourse = catalogCourses.find(course => course.id === selectedCourse.id);
+    if (!latestCourse) {
+      setSelectedCourse(null);
+      return;
+    }
+    if (latestCourse !== selectedCourse) setSelectedCourse(latestCourse);
+  }, [catalogCourses, selectedCourse]);
+
+  useEffect(() => {
     let active = true;
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       const currentRequest = ++studentAuthRevision.current;
@@ -98,10 +107,16 @@ export default function App() {
         return;
       }
 
+      if (!user.emailVerified) {
+        setStudentSessionStatus('ready');
+        return;
+      }
+
       setStudentSessionStatus('loading');
       getStudentProfile(user.uid).then((profile) => {
         if (!active || currentRequest !== studentAuthRevision.current) return;
-        if (profile && (profile.uid !== user.uid ||
+        if (profile && (profile.uid !== user.uid || profile.role !== 'student' ||
+            profile.email?.trim().toLowerCase() !== user.email?.trim().toLowerCase() ||
             (!verifiedEnrollmentsEnabled && !Array.isArray(profile.enrolledCourses)))) {
           throw new Error('El perfil de estudiante no coincide con la cuenta autenticada.');
         }
@@ -865,7 +880,7 @@ export default function App() {
 
   // 8. Default Home View
   return (
-    <div className="min-h-screen bg-[#020713] text-white relative font-sans selection:bg-cyan-500/30">
+    <div className="min-h-screen bg-surface-dark text-white relative font-sans selection:bg-cyan-500/30">
       {/* Primary Hero Section with Background Looping Video */}
       <HeroSection
         onOpenPricing={() => setShowPricing(true)}
@@ -893,7 +908,7 @@ export default function App() {
       </div>
 
       {/* Index Preview: 3 courses preview + 'Ver más cursos' button */}
-      <div id="courses-section" className="relative z-10 border-t border-cyan-950/50 bg-[#020713]">
+      <div id="courses-section" className="relative z-10 bg-surface-light">
         <CoursesSection
           onSelectCourse={(course) => {
             setSelectedCourse(course);

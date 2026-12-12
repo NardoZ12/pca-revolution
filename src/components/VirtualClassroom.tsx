@@ -120,7 +120,89 @@ export const VirtualClassroom: React.FC<VirtualClassroomProps> = ({
     let disposed = false;
     let sessionLive = false;
     let connectionRevision = 0;
+    let retryCount = 0;
+    let retryTimeout: ReturnType<typeof setTimeout> | null = null;
+    let stableConnectionTimeout: ReturnType<typeof setTimeout> | null = null;
     let stopWatching = () => {};
+    const maxRetries = 3;
+    const retryDelayMs = 2000;
+
+    const clearRetryTimeout = () => {
+      if (retryTimeout) {
+        clearTimeout(retryTimeout);
+        retryTimeout = null;
+      }
+    };
+
+    const clearStableConnectionTimeout = () => {
+      if (stableConnectionTimeout) {
+        clearTimeout(stableConnectionTimeout);
+        stableConnectionTimeout = null;
+      }
+    };
+
+    const connectToLiveKit = async (revision: number) => {
+      if (disposed || !sessionLive || revision !== connectionRevision || !currentCourseObj) return;
+
+      try {
+        const { room } = await createLiveKitSession({
+          courseId: currentCourseObj.id,
+          role: 'student',
+        });
+        if (disposed || !sessionLive || revision !== connectionRevision) {
+          room.disconnect();
+          return;
+        }
+
+        liveKitRoomRef.current = room;
+        setLiveKitConnected(true);
+        setLiveKitError(null);
+        stopWatching = watchClassroomParticipants(room, setParticipants);
+        stableConnectionTimeout = setTimeout(() => {
+          retryCount = 0;
+          stableConnectionTimeout = null;
+        }, 30000);
+
+        room.on(RoomEvent.Disconnected, () => {
+          if (disposed || !sessionLive || revision !== connectionRevision ||
+              liveKitRoomRef.current !== room) return;
+          stopWatching();
+          stopWatching = () => {};
+          liveKitRoomRef.current = null;
+          setParticipants([]);
+          setLocalCameraTrack(null);
+          setCamActive(false);
+          setMicActive(false);
+          setLiveKitConnected(false);
+          setLiveKitError('Se perdió la conexión con el aula.');
+          clearStableConnectionTimeout();
+
+          if (retryCount < maxRetries) {
+            const delay = retryDelayMs * 2 ** retryCount;
+            retryCount += 1;
+            retryTimeout = setTimeout(() => {
+              retryTimeout = null;
+              void connectToLiveKit(revision);
+            }, delay);
+          }
+        });
+      } catch (error) {
+        if (disposed || !sessionLive || revision !== connectionRevision) return;
+        console.warn('LiveKit student connection error:', error);
+        setLiveKitConnected(false);
+        setLiveKitError(error instanceof Error ? error.message : 'No se pudo conectar al aula.');
+
+        if (retryCount < maxRetries) {
+          const delay = retryDelayMs * 2 ** retryCount;
+          retryCount += 1;
+          retryTimeout = setTimeout(() => {
+            retryTimeout = null;
+            void connectToLiveKit(revision);
+          }, delay);
+        }
+      }
+    };
+
     const unsub = subscribeToClassroomSession((session) => {
       console.log(`📡 Classroom session update for course ${currentCourseObj?.id}:`, session);
       setClassroomSession(session);
@@ -139,40 +221,17 @@ export const VirtualClassroom: React.FC<VirtualClassroomProps> = ({
       if (matchesCourse && currentCourseObj && liveKitCourseRef.current !== currentCourseObj.id) {
         const revision = ++connectionRevision;
         liveKitCourseRef.current = currentCourseObj.id;
+        retryCount = 0;
+        clearRetryTimeout();
+        clearStableConnectionTimeout();
         setLiveKitError(null);
-        createLiveKitSession({
-          courseId: currentCourseObj.id,
-          role: 'student',
-        }).then(({ room }) => {
-          if (disposed || !sessionLive || revision !== connectionRevision) {
-            room.disconnect();
-            return;
-          }
-          liveKitRoomRef.current = room;
-          setLiveKitConnected(true);
-          stopWatching = watchClassroomParticipants(room, setParticipants);
-          room.on(RoomEvent.Disconnected, () => {
-            if (disposed || liveKitRoomRef.current !== room) return;
-            stopWatching();
-            liveKitRoomRef.current = null;
-            liveKitCourseRef.current = null;
-            setParticipants([]);
-            setLocalCameraTrack(null);
-            setCamActive(false);
-            setMicActive(false);
-            setLiveKitConnected(false);
-            setLiveKitError('Se perdió la conexión con el aula.');
-          });
-        }).catch((error) => {
-          if (disposed || !sessionLive || revision !== connectionRevision) return;
-          console.warn('LiveKit student connection error:', error);
-          liveKitCourseRef.current = null;
-          setLiveKitConnected(false);
-          setLiveKitError(error instanceof Error ? error.message : 'No se pudo conectar al aula.');
-        });
+        void connectToLiveKit(revision);
       } else if (!matchesCourse) {
         connectionRevision++;
+        clearRetryTimeout();
+        clearStableConnectionTimeout();
         stopWatching();
+        stopWatching = () => {};
         console.log('❌ Class ended, disconnecting LiveKit');
         liveKitRoomRef.current?.disconnect();
         liveKitRoomRef.current = null;
@@ -200,6 +259,10 @@ export const VirtualClassroom: React.FC<VirtualClassroomProps> = ({
 
     return () => {
       disposed = true;
+      sessionLive = false;
+      connectionRevision++;
+      clearRetryTimeout();
+      clearStableConnectionTimeout();
       unsub();
       stopWatching();
       if (liveKitRoomRef.current) {
@@ -208,7 +271,7 @@ export const VirtualClassroom: React.FC<VirtualClassroomProps> = ({
       }
       liveKitCourseRef.current = null;
     };
-  }, [student.displayName, currentCourseObj?.id, liveKitRetry]);
+  }, [student.displayName, student.uid, currentCourseObj?.id, liveKitRetry]);
 
   // Exit confirmation modal state (Requirement 13)
   const [showExitConfirmModal, setShowExitConfirmModal] = useState(false);

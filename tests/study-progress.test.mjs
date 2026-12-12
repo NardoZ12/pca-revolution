@@ -41,6 +41,38 @@ test('el progreso requiere una matrícula temporal sin vencer', async () => {
   await assertFails(getDoc(doc(db, 'students', 'student-a', 'study_progress', 'course-a')));
 });
 
+test('bloquea matrículas existentes hasta canjear código y mantiene acceso de PayPal', async () => {
+  const db = environment.authenticatedContext('student-a').firestore();
+  const progress = doc(db, 'students', 'student-a', 'study_progress', 'course-a');
+  await environment.withSecurityRulesDisabled(async context => {
+    const adminDb = context.firestore();
+    await setDoc(doc(adminDb, 'students', 'student-a', 'course_access', 'course-a'), {
+      active: true,
+      requiresManualCode: true,
+      manualCodeRedeemed: false,
+    });
+  });
+  await assertFails(getDoc(progress));
+  await assertFails(saveStudyProgress(db, 'student-a', 'course-a', emptyStudyProgress('topic-1')));
+
+  await environment.withSecurityRulesDisabled(async context => {
+    await setDoc(doc(context.firestore(), 'students', 'student-a', 'course_access', 'course-a'), {
+      active: true,
+      requiresManualCode: true,
+      manualCodeRedeemed: true,
+    });
+  });
+  await saveStudyProgress(db, 'student-a', 'course-a', emptyStudyProgress('topic-1'));
+
+  await environment.withSecurityRulesDisabled(async context => {
+    await setDoc(doc(context.firestore(), 'students', 'student-a', 'course_access', 'course-a'), {
+      active: true,
+      source: 'sandbox_paypal',
+    });
+  });
+  await saveStudyProgress(db, 'student-a', 'course-a', emptyStudyProgress('topic-1'));
+});
+
 test('importa progreso anterior sin sobrescribir avances de otro dispositivo', async () => {
   const db = environment.authenticatedContext('student-a').firestore();
   await grantAccess('student-a', 'course-a');

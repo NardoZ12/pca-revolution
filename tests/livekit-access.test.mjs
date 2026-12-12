@@ -103,6 +103,21 @@ test('el acceso temporal al aula termina al vencerse y rechaza fechas inválidas
   }
 });
 
+test('bloquea accesos antiguos hasta el canje y conserva accesos PayPal', async () => {
+  const { dependencies, docs } = fixture();
+  const path = 'students/student-a/course_access/course-a';
+  const body = { courseId: 'course-a', role: 'student' };
+
+  docs.set(path, { active: true, requiresManualCode: true, manualCodeRedeemed: false });
+  assert.equal((await request(dependencies, body)).status, 403);
+
+  docs.set(path, { active: true, requiresManualCode: true, manualCodeRedeemed: true });
+  assert.equal((await request(dependencies, body)).status, 200);
+
+  docs.set(path, { active: true, source: 'sandbox_paypal' });
+  assert.equal((await request(dependencies, body)).status, 200);
+});
+
 test('errores de verificación y configuración cierran el acceso sin emitir tokens', async () => {
   const { dependencies } = fixture();
   dependencies.readDocument = async () => { throw new Error('Failure'); };

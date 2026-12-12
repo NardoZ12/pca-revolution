@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { X, Lock, Mail, User, Briefcase, DollarSign, CheckCircle2, ArrowRight, ShieldCheck, KeyRound } from 'lucide-react';
 import { InstructorProfile } from '../../types/instructor.ts';
 import { saveStoredInstructor } from '../../data/instructorData.ts';
@@ -38,6 +38,10 @@ export const TeacherAuthModal: React.FC<TeacherAuthModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [resetSentSuccess, setResetSentSuccess] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (isOpen) setMode(initialMode);
+  }, [isOpen, initialMode]);
 
   if (!isOpen) return null;
 

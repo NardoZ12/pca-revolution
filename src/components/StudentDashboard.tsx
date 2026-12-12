@@ -15,6 +15,8 @@ import {
   submitStudentJustification,
   submitStudentTask
 } from '../lib/syncService';
+import { deletePendingStudentTaskAttachment, uploadStudentTaskAttachment } from '../lib/studentTaskAttachments';
+import { validateStudentTaskAttachment } from '../lib/studentTaskAttachmentPolicy';
 import { 
   notifyLiveClassStarted, 
   ensureNotificationPermission 
@@ -68,12 +70,13 @@ import {
   Upload,
   FileQuestion
 } from 'lucide-react';
-import { auth, db, StudentProfile, updateStudentProfile } from '../lib/firebase.ts';
-import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { auth, StudentProfile, updateStudentProfile } from '../lib/firebase.ts';
 import { COURSES_LIST, Course, getCoursePriceDisplay, useCourseCatalog } from '../data/coursesData.ts';
-import { CourseCurriculumPlayer, CURRICULA_DATABASE } from './CourseCurriculumPlayer.tsx';
-import { getEnrolledCurricula } from '../lib/curriculumEnrollment.ts';
+import { CourseCurriculumPlayer } from './CourseCurriculumPlayer.tsx';
 import { getVerifiedClassroomCourseIds, watchEnrolledClassrooms } from '../lib/enrolledClassrooms.ts';
+import { redeemStudentCourseCode } from '../lib/studentEnrollment.ts';
+import { createStudentGradeReportPdf } from '../lib/studentGradeReportPdf.ts';
+import { changeStudentPassword } from '../lib/studentPassword.ts';
 
 interface StudentDashboardProps {
   student: StudentProfile;
@@ -129,11 +132,19 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const [showFeedbackModal, setShowFeedbackModal] = useState(false);
   const [feedbackText, setFeedbackText] = useState('');
   const [feedbackRating, setFeedbackRating] = useState(5);
-  const [showAddCardModal, setShowAddCardModal] = useState(false);
   const [showExamSimulatorModal, setShowExamSimulatorModal] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [isChangingPassword, setIsChangingPassword] = useState(false);
+  const passwordChangePending = useRef(false);
   const [showJustifyModal, setShowJustifyModal] = useState(false);
   const [showSyllabusModal, setShowSyllabusModal] = useState<Course | null>(null);
   const [viewingCurriculumCourse, setViewingCurriculumCourse] = useState<{ id: string; title: string } | null>(null);
+  const [courseAwaitingCode, setCourseAwaitingCode] = useState<Course | null>(null);
+  const [studentEnrollmentCode, setStudentEnrollmentCode] = useState('');
+  const [isRedeemingEnrollmentCode, setIsRedeemingEnrollmentCode] = useState(false);
 
   // Live Academic Synchronization State
   const [liveTasks, setLiveTasks] = useState<LiveTask[]>([]);
@@ -149,12 +160,17 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const [showTaskSubmitModal, setShowTaskSubmitModal] = useState(false);
   const [selectedTaskForSubmit, setSelectedTaskForSubmit] = useState<LiveTask | null>(null);
   const [taskSubmissionText, setTaskSubmissionText] = useState('');
-  const [taskAttachmentName, setTaskAttachmentName] = useState('');
+  const [taskAttachmentFile, setTaskAttachmentFile] = useState<File | null>(null);
   const [isSubmittingTask, setIsSubmittingTask] = useState(false);
   const taskSubmissionPending = useRef(false);
 
   // Justify absence form state
-  const [justifyDate, setJustifyDate] = useState('2026-11-04');
+  const [justifyDate, setJustifyDate] = useState(() => {
+    const today = new Date();
+    const month = String(today.getMonth() + 1).padStart(2, '0');
+    const day = String(today.getDate()).padStart(2, '0');
+    return `${today.getFullYear()}-${month}-${day}`;
+  });
   const [justifyCourse, setJustifyCourse] = useState('Inglés Bilingüe & Inmersión para Hotelería y Negocios');
   const [justifyReason, setJustifyReason] = useState('Horario laboral hotelero');
   const [justifyExplanation, setJustifyExplanation] = useState('');
@@ -168,7 +184,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     const scope = {
       uid: student.uid,
       role: 'student' as const,
-      courseIds: student.enrolledCourses || [],
+      courseIds: classroomAccess.status === 'ready' ? classroomAccess.courseIds : [],
     };
     const unsubTasks = subscribeToTasks((tasks) => {
       setLiveTasks(tasks);
@@ -189,7 +205,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       unsubSubs();
       unsubAnns();
     };
-  }, [student.uid, student.enrolledCourses]);
+  }, [student.uid, classroomAccess.status, classroomAccess.courseIds]);
 
   // Request notification permissions on component mount
   useEffect(() => {
@@ -253,8 +269,18 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     if (taskSubmissionPending.current) return;
     taskSubmissionPending.current = true;
     setIsSubmittingTask(true);
+    let uploadedAttachmentPath: string | undefined;
     try {
+      const submissionId = `sub_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+      if (taskAttachmentFile) {
+        uploadedAttachmentPath = await uploadStudentTaskAttachment(
+          taskAttachmentFile,
+          selectedTaskForSubmit.courseId,
+          submissionId,
+        );
+      }
       await submitStudentTask({
+        submissionId,
         studentId: student.uid,
         studentName: student.displayName,
         courseId: selectedTaskForSubmit.courseId,
@@ -262,16 +288,30 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         topicId: selectedTaskForSubmit.id,
         topicTitle: selectedTaskForSubmit.title,
         submissionText: taskSubmissionText.trim(),
-        ...(taskAttachmentName.trim() ? { attachmentName: taskAttachmentName.trim() } : {})
+        ...(taskAttachmentFile && uploadedAttachmentPath
+          ? {
+              attachmentName: taskAttachmentFile.name,
+              attachmentPath: uploadedAttachmentPath,
+            }
+          : {})
       });
       setShowTaskSubmitModal(false);
       setTaskSubmissionText('');
-      setTaskAttachmentName('');
+      setTaskAttachmentFile(null);
       setSelectedTaskForSubmit(null);
       triggerToast('¡Práctica enviada con éxito! Ya está disponible en la libreta de calificaciones del profesor.');
     } catch (error) {
       console.warn('No se pudo enviar la práctica:', error);
-      triggerToast('No se pudo enviar la práctica. Comprueba tu conexión e inténtalo de nuevo.');
+      if (uploadedAttachmentPath) {
+        try {
+          await deletePendingStudentTaskAttachment(uploadedAttachmentPath);
+        } catch (cleanupError) {
+          console.error('No se pudo limpiar el archivo de una entrega fallida.', cleanupError);
+        }
+      }
+      triggerToast(error instanceof Error
+        ? error.message
+        : 'No se pudo enviar la práctica. Comprueba tu conexión e inténtalo de nuevo.');
     } finally {
       taskSubmissionPending.current = false;
       setIsSubmittingTask(false);
@@ -369,40 +409,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     return [];
   });
 
-  // Saved Payment Methods State (Requirement 19: Purge fake 4242 cards)
-  const [savedCards, setSavedCards] = useState<Array<{ id: string; brand: string; last4: string; isDefault: boolean; expiry: string }>>(() => {
-    try {
-      const stored = localStorage.getItem('pca_student_cards');
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed)) return parsed.filter((c: any) => c && c.last4 !== '4242' && c.brand !== 'Visa');
-      }
-    } catch (e) {}
-    return [];
-  });
-  const [newCardNumber, setNewCardNumber] = useState('');
-  const [newCardExpiry, setNewCardExpiry] = useState('');
-  const [newCardCvc, setNewCardCvc] = useState('');
-
-  // Settings Toggles State
-  const [settingsToggles, setSettingsToggles] = useState({
-    whatsappNotifications: true,
-    emailDigest: true,
-    classReminders: true,
-  });
-
-  // Dynamic Invoices State (Requirement 19: Purge fake 4242 invoices)
-  const [invoices, setInvoices] = useState<Array<{ id: string; date: string; concept: string; method: string; amount: string; status: string }>>(() => {
-    try {
-      const stored = localStorage.getItem('pca_student_invoices');
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed)) return parsed.filter((i: any) => i && !i.method?.includes('4242') && !i.id?.includes('2026-00'));
-      }
-    } catch (e) {}
-    return [];
-  });
-
   // Marketplace Category Filter
   const [marketplaceCategory, setMarketplaceCategory] = useState<string>('Todos');
 
@@ -429,9 +435,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
   // Dynamic courses catalog and student enrolled courses
   const { courses: allCatalogCourses, error: catalogError } = useCourseCatalog();
-  const enrolledCatalogIds = new Set(
-    getEnrolledCurricula(student.enrolledCourses || [], allCatalogCourses, CURRICULA_DATABASE).map(course => course.id)
-  );
+  const enrolledCatalogIds = new Set(classroomAccess.status === 'ready' ? classroomAccess.courseIds : []);
   const studentEnrolledCoursesList = allCatalogCourses.filter(c => enrolledCatalogIds.has(c.id));
   const activeEnrolledCourse = studentEnrolledCoursesList[0] || null;
   const primaryCourseTitle = activeEnrolledCourse ? activeEnrolledCourse.title : '';
@@ -468,31 +472,43 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     (s.status === 'graded' || s.status === 'needs_revision') && typeof s.grade === 'number'
   );
 
-  // Combined real evaluations: topic quizzes + graded submissions
-  const allEvaluations = [
-    ...topicGrades.map(g => ({
-      id: g.id,
-      courseTitle: g.courseTitle,
-      topicTitle: g.topicTitle,
-      type: g.type,
-      grade: g.grade,
-      status: g.grade >= 80 ? 'Aprobado' : 'Revisión',
-      date: g.date
-    })),
-    ...studentGradedSubmissions.map(s => ({
+  const allEvaluations = studentGradedSubmissions.map(s => ({
       id: s.id,
       courseTitle: s.courseTitle,
       topicTitle: s.topicTitle,
       type: 'Práctica con Docente',
-      grade: s.grade || 0,
-      status: s.status === 'graded' ? 'Aprobado' : 'Revisión',
+      grade: s.grade ?? 0,
+      status: s.status === 'graded' ? 'Calificado' : 'Revisión',
       date: s.gradedAt || s.submittedAt
-    }))
-  ];
+    }));
 
   const realAverageGrade = allEvaluations.length > 0
     ? Math.round(allEvaluations.reduce((acc, curr) => acc + curr.grade, 0) / allEvaluations.length)
     : 0;
+
+  const handleDownloadGradeReport = () => {
+    try {
+      const pdf = createStudentGradeReportPdf(student.displayName, realAverageGrade, allEvaluations);
+      const url = URL.createObjectURL(new Blob([pdf], { type: 'application/pdf' }));
+      const fileName = student.displayName
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') || 'estudiante';
+      const download = document.createElement('a');
+      download.href = url;
+      download.download = `record-academico-${fileName}.pdf`;
+      document.body.appendChild(download);
+      download.click();
+      download.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      triggerToast('PDF generado. Revisa las descargas de tu navegador.');
+    } catch (error) {
+      console.error('No se pudo generar el récord académico en PDF.', error);
+      triggerToast('No se pudo generar el PDF. Inténtalo de nuevo.');
+    }
+  };
 
   // Sidebar Menu Items with All Required Sections (Req 4, 5, 6, 7, 8 + Autoaprendizaje)
   const menuItems = [
@@ -551,57 +567,87 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     }
   };
 
-  // Handle 1-Click Course Enrollment in Marketplace
-  const handleEnrollMarketplaceCourse = async (course: Course) => {
+  const handleEnrollMarketplaceCourse = (course: Course) => {
     if (enrolledCatalogIds.has(course.id)) {
       triggerToast(`Ya estás matriculado en ${course.title}. Abriendo curso...`);
       setActiveMenu('cursos');
       return;
     }
-    if (auth.currentUser?.email?.trim().toLowerCase() !== 'puntacanaacademy.info@gmail.com') {
-      triggerToast('Las inscripciones están suspendidas mientras habilitamos la verificación segura de pagos y membresías.');
+    if (!auth.currentUser || auth.currentUser.uid !== student.uid) {
+      triggerToast('Inicia sesión de nuevo para validar tu matrícula.');
       return;
     }
-    if (!auth.currentUser) {
-      triggerToast('Inicia sesión para activar el acceso de prueba.');
+    if (student.pendingCourseId && student.pendingCourseId !== course.id &&
+        !enrolledCatalogIds.has(student.pendingCourseId)) {
+      const selected = allCatalogCourses.find(item => item.id === student.pendingCourseId);
+      triggerToast(`Al registrarte seleccionaste ${selected?.title || 'otro curso'}. Contacta a la academia si necesitas cambiarlo.`);
       return;
     }
+    setStudentEnrollmentCode('');
+    setCourseAwaitingCode(course);
+  };
+
+  const handleRedeemEnrollmentCode = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!courseAwaitingCode || isRedeemingEnrollmentCode) return;
+    setIsRedeemingEnrollmentCode(true);
     try {
-      await setDoc(doc(db, 'students', student.uid, 'course_access', course.id), {
-        active: true,
-        source: 'manual_test',
-        updatedAt: serverTimestamp(),
-        updatedBy: auth.currentUser.uid,
-      });
-      triggerToast(`Acceso de prueba activado para ${course.title}.`);
+      const result = await redeemStudentCourseCode(studentEnrollmentCode, courseAwaitingCode.id);
+      const updatedStudent: StudentProfile = {
+        ...student,
+        pendingCourseId: undefined,
+        enrolledCourses: [...new Set([...(student.enrolledCourses || []), result.courseId])],
+      };
+      localStorage.setItem('pca_active_student', JSON.stringify(updatedStudent));
+      onUpdateStudent?.(updatedStudent);
+      setCourseAwaitingCode(null);
+      setStudentEnrollmentCode('');
       setActiveMenu('cursos');
+      triggerToast(result.alreadyEnrolled
+        ? `Ya tenías acceso activo a ${result.courseTitle}; tu código no se utilizó.`
+        : `Matrícula confirmada para ${result.courseTitle}.`);
     } catch (error) {
-      console.warn('No se pudo activar la matrícula de prueba:', error);
-      triggerToast('No se pudo activar el acceso de prueba. Comprueba tu conexión o contacta con la academia.');
+      console.warn('No se pudo canjear el código de matrícula:', error);
+      triggerToast(error instanceof Error ? error.message : 'No se pudo validar el código.');
+    } finally {
+      setIsRedeemingEnrollmentCode(false);
     }
   };
 
-  // Handle Add Payment Card
-  const handleAddPaymentCard = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newCardNumber || newCardNumber.length < 15) {
-      alert('Introduce un número de tarjeta válido');
+  const handleChangePassword = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (passwordChangePending.current) return;
+    setPasswordError(null);
+    if (newPassword !== confirmNewPassword) {
+      setPasswordError('Las contraseñas nuevas no coinciden.');
       return;
     }
-    const last4 = newCardNumber.replace(/\s/g, '').slice(-4);
-    const newCard = {
-      id: 'c_' + Date.now(),
-      brand: newCardNumber.startsWith('4') ? 'Visa' : 'Mastercard',
-      last4,
-      isDefault: false,
-      expiry: newCardExpiry || '12/28'
-    };
-    setSavedCards(prev => [...prev, newCard]);
-    setNewCardNumber('');
-    setNewCardExpiry('');
-    setNewCardCvc('');
-    setShowAddCardModal(false);
-    triggerToast('¡Nueva forma de pago guardada de forma segura!');
+    passwordChangePending.current = true;
+    setIsChangingPassword(true);
+    try {
+      await changeStudentPassword(auth.currentUser, student.uid, currentPassword, newPassword);
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmNewPassword('');
+      triggerToast('Contraseña actualizada correctamente.');
+    } catch (error) {
+      const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : null;
+      if (code === 'auth/wrong-password' || code === 'auth/invalid-credential') {
+        setPasswordError('La contraseña actual no es correcta.');
+      } else if (code === 'auth/too-many-requests') {
+        setPasswordError('Demasiados intentos. Espera e inténtalo más tarde.');
+      } else if (code === 'auth/weak-password') {
+        setPasswordError('La contraseña no cumple los requisitos de seguridad de la cuenta.');
+      } else if (error instanceof Error && !code) {
+        setPasswordError(error.message);
+      } else {
+        console.warn('No se pudo actualizar la contraseña.', error);
+        setPasswordError('No se pudo actualizar la contraseña. Comprueba tu conexión e inténtalo de nuevo.');
+      }
+    } finally {
+      passwordChangePending.current = false;
+      setIsChangingPassword(false);
+    }
   };
 
   // Dedicated Course Curriculum & Multimedia Auto-Learning Player View (Unidades y Temas)
@@ -906,6 +952,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                               type="button"
                               onClick={() => {
                                 setSelectedTaskForSubmit(task);
+                                setTaskAttachmentFile(null);
                                 setShowTaskSubmitModal(true);
                               }}
                               className="btn-gradient-cyan px-3 py-1.5 rounded-lg text-slate-950 font-black text-xs cursor-pointer"
@@ -968,7 +1015,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                   <div>
                     <span className="text-[10px] font-black uppercase tracking-wider text-cyan-400 block">
-                      Punta Cana Academy • Campus Virtual & Sede Friusa
+                      Punta Cana Academy • Campus Virtual
                     </span>
                     <h1 className="text-xl sm:text-2xl font-black text-white tracking-tight">
                       ¡Hola, {profileData.displayName}!
@@ -1021,7 +1068,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                       <GraduationCap className="w-10 h-10 text-cyan-400 mx-auto opacity-70" />
                       <h3 className="text-sm font-bold text-white">Aún no estás matriculado en ningún curso</h3>
                       <p className="text-xs text-slate-400 max-w-md mx-auto">
-                        Explora nuestro catálogo académico oficial con clases presenciales en Friusa y modalidad virtual híbrida para iniciar tu formación hoy mismo.
+                        Explora nuestro catálogo de cursos online para iniciar tu formación.
                       </p>
                       <button
                         onClick={() => setActiveMenu('marketplace')}
@@ -1171,6 +1218,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                                 <button
                                   onClick={() => {
                                     setSelectedTaskForSubmit(task);
+                                    setTaskAttachmentFile(null);
                                     setShowTaskSubmitModal(true);
                                   }}
                                   className="btn-gradient-cyan px-3 py-1 rounded-lg text-slate-950 font-black text-[11px] hover:scale-102 transition-all cursor-pointer shadow-sm"
@@ -1195,10 +1243,10 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     </div>
                     <p className="text-[10px] font-semibold text-slate-400">Promedio general</p>
                     <p className="text-lg font-black text-white mt-0.5">
-                      {realAverageGrade > 0 ? `${realAverageGrade}%` : '--'}
+                      {allEvaluations.length > 0 ? `${realAverageGrade}%` : '--'}
                     </p>
                     <p className="text-[9px] text-slate-500">
-                      {realAverageGrade > 0 ? 'Calificación oficial' : 'Sin notas registradas'}
+                      {allEvaluations.length > 0 ? 'Calificación docente' : 'Sin notas registradas'}
                     </p>
                   </div>
 
@@ -1252,7 +1300,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                       {studentEnrolledCoursesList.length > 0 ? `${student.attendanceRate || 100}%` : '--'}
                     </p>
                     <p className="text-[9px] text-emerald-400">
-                      {studentEnrolledCoursesList.length > 0 ? 'Al día en Friusa & Online' : 'Sin registrar'}
+                      {studentEnrolledCoursesList.length > 0 ? 'Campus virtual' : 'Sin registrar'}
                     </p>
                   </div>
                 </div>
@@ -1312,7 +1360,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                           <span className="text-[9px] text-slate-400">Hoy</span>
                         </div>
                         <p className="text-slate-300 text-[11px] leading-relaxed">
-                          Tu prueba gratuita de 12 días está activa. Puedes asistir a las clases en Friusa (Plaza Doña Bélgica) o ingresar al Aula Virtual 100% online a tu ritmo.
+                          Puedes ingresar al Aula Virtual para continuar tu formación online.
                         </p>
                       </div>
                     </div>
@@ -1422,10 +1470,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     </div>
 
                     {(() => {
-                      const allGrades = [
-                        ...topicGrades.map(g => g.grade),
-                        ...studentGradedSubmissions.map(s => s.grade || 0)
-                      ];
+                      const allGrades = allEvaluations.map(evaluation => evaluation.grade);
                       const hasGrades = allGrades.length > 0;
                       const avgOverallGrade = hasGrades
                         ? Math.round(allGrades.reduce((a, b) => a + b, 0) / allGrades.length)
@@ -1568,14 +1613,14 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                           <h3 className="text-sm font-black text-white truncate">{profileData.displayName || student.displayName || 'Estudiante'}</h3>
                           <p className="text-[10px] text-cyan-300 font-mono">ID: PCA-{student.uid ? student.uid.substring(0, 4).toUpperCase() : '2026'}-ST</p>
                           <p className="text-[10px] text-slate-300 truncate">{profileData.academicLevel || 'Estudiante Regular'}</p>
-                          <p className="text-[9px] text-slate-400">Sede Friusa & Online</p>
+                          <p className="text-[9px] text-slate-400">Campus virtual</p>
                         </div>
                       </div>
 
                       {/* QR Code and Barcode */}
                       <div className="bg-white rounded-xl p-3 flex items-center justify-between gap-3 text-slate-900 mb-3 shadow-inner">
                         <div>
-                          <p className="text-[9px] font-bold uppercase text-slate-500">Acceso Campus Friusa</p>
+                          <p className="text-[9px] font-bold uppercase text-slate-500">Campus virtual</p>
                           <p className="text-xs font-black font-mono">PCA-{student.uid ? student.uid.substring(0, 4).toUpperCase() : '8842'}-VALID</p>
                           <p className="text-[8px] text-slate-400">Vence: Noviembre 2027</p>
                         </div>
@@ -1585,7 +1630,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                       </div>
 
                       <div className="text-[9px] text-slate-400 text-center border-t border-slate-800/80 pt-2">
-                        Plaza Doña Bélgica, Local L5, Friusa, Punta Cana
+                        Punta Cana Academy · Online
                       </div>
                     </div>
 
@@ -1748,7 +1793,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                         <div className="p-2 rounded-lg bg-slate-900/60 border border-slate-800">
                           <p className="text-[10px] text-slate-400">Promedio</p>
                           <p className="font-bold text-cyan-400">
-                            {realAverageGrade > 0 ? `${realAverageGrade} / 100` : '--'}
+                            {allEvaluations.length > 0 ? `${realAverageGrade} / 100` : '--'}
                           </p>
                         </div>
                         <div className="p-2 rounded-lg bg-slate-900/60 border border-slate-800">
@@ -1794,7 +1839,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     <div className="max-w-md mx-auto">
                       <h3 className="text-base font-black text-white">No tienes cursos matriculados todavía</h3>
                       <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">
-                        Explora el catálogo de cursos de Punta Cana Academy o elige un programa del Marketplace para comenzar tu formación profesional con clases en vivo y laboratorios en Friusa.
+                        Explora el catálogo o elige un programa del Marketplace para comenzar tu formación online.
                       </p>
                     </div>
                     <button
@@ -1900,10 +1945,10 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
                     <h2 className="text-lg font-black text-white">Marketplace Oficial de Cursos</h2>
-                    <p className="text-xs text-slate-400">Inscríbete a nuevas especializaciones con tarifas y beneficios preferenciales para alumnos.</p>
+                    <p className="text-xs text-slate-400">Selecciona tu curso e introduce el código de matrícula que te entregó la academia.</p>
                   </div>
                   <span className="bg-cyan-500/10 text-cyan-400 border border-cyan-500/30 text-[11px] font-bold px-3 py-1 rounded-full self-start sm:self-auto">
-                    Acceso de prueba limitado
+                    Código de matrícula
                   </span>
                 </div>
 
@@ -2008,29 +2053,29 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 <div className="flex items-center justify-between">
                   <div>
                     <h2 className="text-lg font-black text-white">Récord de Calificaciones</h2>
-                    <p className="text-xs text-slate-400">Desglose de notas, evaluaciones prácticas y promedios oficiales.</p>
+                    <p className="text-xs text-slate-400">Desglose de prácticas y calificaciones registradas por docentes.</p>
                   </div>
                   <button
-                    onClick={() => triggerToast('¡Descargando Certificado de Calificaciones Oficial en PDF!')}
+                    onClick={handleDownloadGradeReport}
                     className="px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer border border-slate-700"
                   >
                     <Download className="w-3.5 h-3.5 text-cyan-400" />
-                    <span>Descargar Récord Oficial (PDF)</span>
+                    <span>Descargar Récord (PDF)</span>
                   </button>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="p-3.5 rounded-xl bg-[#060c1c] border border-slate-800">
-                    <p className="text-[10px] text-slate-400 font-semibold">Promedio Ponderado</p>
+                    <p className="text-[10px] text-slate-400 font-semibold">Promedio de evaluaciones docentes</p>
                     <p className="text-2xl font-black text-cyan-400 mt-1">
-                      {realAverageGrade > 0 ? `${realAverageGrade} / 100` : '-- / 100'}
+                      {allEvaluations.length > 0 ? `${realAverageGrade} / 100` : '-- / 100'}
                     </p>
                     <p className="text-[10px] text-emerald-400 mt-0.5">
                       {realAverageGrade >= 90 
                         ? 'Nivel de Excelencia Académica' 
                         : realAverageGrade >= 80 
                         ? 'Nivel Satisfactorio Aprobatorio' 
-                        : 'Sin evaluaciones calificadas'}
+                        : allEvaluations.length > 0 ? 'Necesita mejorar' : 'Sin evaluaciones calificadas'}
                     </p>
                   </div>
                   <div className="p-3.5 rounded-xl bg-[#060c1c] border border-slate-800">
@@ -2044,10 +2089,8 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                   </div>
                   <div className="p-3.5 rounded-xl bg-[#060c1c] border border-slate-800">
                     <p className="text-[10px] text-slate-400 font-semibold">Estado de Certificación</p>
-                    <p className="text-2xl font-black text-amber-400 mt-1">
-                      {studentEnrolledCoursesList.length > 0 ? 'En Curso' : 'Pendiente'}
-                    </p>
-                    <p className="text-[10px] text-slate-400 mt-0.5">Requisito mínimo 80/100 para titulación</p>
+                    <p className="text-2xl font-black text-amber-400 mt-1">No disponible</p>
+                    <p className="text-[10px] text-slate-400 mt-0.5">Consulta los requisitos con la academia.</p>
                   </div>
                 </div>
 
@@ -2084,7 +2127,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                               <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
                                 sub.status === 'graded' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'
                               }`}>
-                                {sub.status === 'graded' ? 'Aprobado' : 'Revisión'}
+                                {sub.status === 'graded' ? 'Calificado' : 'Revisión'}
                               </span>
                             </td>
                           </tr>
@@ -2107,12 +2150,12 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                       </p>
                     </div>
                     <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-cyan-950 text-cyan-300 font-bold border border-cyan-500/30">
-                      {liveSubmissions.length} entregas registradas
+                      {mySubmissions.length} entregas registradas
                     </span>
                   </div>
 
                   <div className="space-y-2.5">
-                    {liveSubmissions.map((sub) => (
+                    {mySubmissions.map((sub) => (
                       <div key={sub.id} className="p-3 rounded-xl bg-slate-900/90 border border-slate-800 space-y-2">
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                           <div>
@@ -2169,7 +2212,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 <div className="flex items-center justify-between">
                   <div>
                     <h2 className="text-lg font-black text-white">Control de Asistencia</h2>
-                    <p className="text-xs text-slate-400">Registro de presencialidad en Sede Friusa y asistencia al Aula Virtual.</p>
+                    <p className="text-xs text-slate-400">Consulta tus registros de asistencia.</p>
                   </div>
                   <button
                     onClick={() => setShowJustifyModal(true)}
@@ -2184,12 +2227,11 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                   const totalAttendances = attendanceHistory.length;
                   const presentCount = attendanceHistory.filter(a => a.status === 'Presente').length;
                   const globalPct = totalAttendances > 0 ? Math.round((presentCount / totalAttendances) * 100) : 0;
-                  const friusaRecords = attendanceHistory.filter(a => a.modality?.toLowerCase().includes('presencial') || a.modality?.toLowerCase().includes('friusa'));
-                  const virtualRecords = attendanceHistory.filter(a => !a.modality?.toLowerCase().includes('presencial'));
+                  const virtualRecords = attendanceHistory.filter(a => a.modality?.toLowerCase().includes('virtual') || a.modality?.toLowerCase().includes('online'));
 
                   return (
                     <>
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div className="p-3.5 rounded-xl bg-[#060c1c] border border-slate-800">
                           <p className="text-[10px] text-slate-400">Asistencia Global</p>
                           <p className="text-2xl font-black text-cyan-400 mt-1">{totalAttendances > 0 ? `${globalPct}%` : '0%'}</p>
@@ -2198,11 +2240,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                               ? (globalPct >= 80 ? 'Requisito mínimo 80% cumplido' : 'Por debajo del mínimo requerido')
                               : 'Sin registros de asistencia aún'}
                           </p>
-                        </div>
-                        <div className="p-3.5 rounded-xl bg-[#060c1c] border border-slate-800">
-                          <p className="text-[10px] text-slate-400">Sede Presencial Friusa</p>
-                          <p className="text-2xl font-black text-white mt-1">{friusaRecords.length}</p>
-                          <p className="text-[10px] text-slate-400">Plaza Doña Bélgica, Local L5</p>
                         </div>
                         <div className="p-3.5 rounded-xl bg-[#060c1c] border border-slate-800">
                           <p className="text-[10px] text-slate-400">Aula Virtual Online</p>
@@ -2217,7 +2254,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                             <UserCheck className="w-8 h-8 text-cyan-400 mx-auto opacity-60" />
                             <h4 className="text-xs font-bold text-white">No hay registros de asistencia todavía</h4>
                             <p className="text-[11px] text-slate-400 max-w-md mx-auto">
-                              Tus asistencias se computarán automáticamente en tiempo real al ingresar a las clases en vivo del Aula Virtual o cuando el profesor confirme tu asistencia en la sede.
+                              Aquí aparecerán tus registros de asistencia cuando estén disponibles.
                             </p>
                           </div>
                         ) : (
@@ -2334,11 +2371,13 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 <div className="flex items-center justify-between">
                   <div>
                     <h2 className="text-lg font-black text-white">Exámenes & Evaluaciones</h2>
-                    <p className="text-xs text-slate-400">Pruebas programadas, cuestionarios en línea y simuladores de certificación.</p>
+                    <p className="text-xs text-slate-400">Practica con el simulador y revisa los cuestionarios de tus unidades.</p>
                   </div>
                   <button
                     onClick={() => {
                       setSimulatorStep('intro');
+                      setQuizAnswers({});
+                      setQuizScore(null);
                       setShowExamSimulatorModal(true);
                     }}
                     className="btn-gradient-cyan px-3.5 py-1.5 rounded-xl text-slate-950 font-black text-xs shadow-md flex items-center gap-1.5 cursor-pointer"
@@ -2353,7 +2392,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     <FileQuestion className="w-10 h-10 text-cyan-400 mx-auto opacity-70" />
                     <h3 className="text-sm font-bold text-white">No tienes evaluaciones activas</h3>
                     <p className="text-xs text-slate-400 max-w-md mx-auto">
-                      Inscríbete en los cursos de Punta Cana Academy para acceder a los simuladores de certificación oficial y cuestionarios de cada unidad didáctica.
+                      Inscríbete en un curso para acceder a los cuestionarios de sus unidades.
                     </p>
                     <button
                       onClick={() => setActiveMenu('marketplace')}
@@ -2368,7 +2407,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     <div className="p-4 rounded-xl bg-[#060c1c] border border-cyan-500/30 space-y-3">
                       <div className="flex items-center justify-between">
                         <span className="px-2 py-0.5 rounded text-[9px] font-bold bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
-                          Simulador de Certificación PCA
+                          Práctica de inglés hotelero
                         </span>
                         <span className="text-[10px] text-slate-400 flex items-center gap-1">
                           <CheckCircle2 className="w-3 h-3 text-cyan-400" />
@@ -2377,20 +2416,20 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                       </div>
 
                       <h3 className="text-sm font-bold text-white">
-                        {primaryCourseTitle || 'Simulador de Evaluación Oficial'}
+                        Simulador de práctica: atención al huésped
                       </h3>
                       <p className="text-xs text-slate-300">
-                        Prueba tus conocimientos con el simulador interactivo de evaluación con cronómetro, preguntas de selección múltiple y retroalimentación pedagógica instantánea.
+                        Responde dos preguntas de práctica y revisa las respuestas. El resultado no es un examen oficial ni modifica tus calificaciones.
                       </p>
 
                       <div className="p-2.5 rounded-lg bg-slate-900/80 border border-slate-800 text-[11px] space-y-1">
                         <div className="flex justify-between text-slate-400">
                           <span>Modalidad:</span>
-                          <span className="text-white font-bold">Simulación con Temporizador</span>
+                          <span className="text-white font-bold">Práctica sin temporizador</span>
                         </div>
                         <div className="flex justify-between text-slate-400">
                           <span>Preguntas:</span>
-                          <span className="text-white font-bold">Banco de Reactivos PCA</span>
+                          <span className="text-white font-bold">2 preguntas de ejemplo</span>
                         </div>
                         <div className="flex justify-between text-slate-400">
                           <span>Puntaje mínimo de aprobación:</span>
@@ -2401,6 +2440,8 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                       <button
                         onClick={() => {
                           setSimulatorStep('intro');
+                          setQuizAnswers({});
+                          setQuizScore(null);
                           setShowExamSimulatorModal(true);
                         }}
                         className="w-full btn-gradient-cyan py-2 rounded-xl text-slate-950 font-black text-xs shadow-md cursor-pointer"
@@ -2456,7 +2497,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 <div className="flex items-center justify-between">
                   <div>
                     <h2 className="text-lg font-black text-white">Calendario Académico Oficial</h2>
-                    <p className="text-xs text-slate-400">Fechas de clases en Friusa, sesiones virtuales, exámenes y entregas.</p>
+                    <p className="text-xs text-slate-400">Fechas de sesiones virtuales, exámenes y entregas.</p>
                   </div>
                   <button
                     onClick={() => triggerToast('¡Calendario de Punta Cana Academy sincronizado con tu cuenta!')}
@@ -2768,7 +2809,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                       rows={4}
                       value={feedbackText}
                       onChange={(e) => setFeedbackText(e.target.value)}
-                      placeholder="Cuéntanos sobre tus profesores, la plataforma o las clases en Friusa..."
+                      placeholder="Cuéntanos sobre tus profesores, la plataforma o las clases online..."
                       className="w-full p-3 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white focus:outline-none focus:border-cyan-400"
                     />
                   </div>
@@ -2798,7 +2839,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 <div className="flex items-center justify-between">
                   <div>
                     <h2 className="text-lg font-black text-white">Facturación & Pagos</h2>
-                    <p className="text-xs text-slate-400">Revisa tu plan activo, historial de facturas y descarga recibos oficiales.</p>
+                    <p className="text-xs text-slate-400">Consulta información sobre la facturación de tu cuenta.</p>
                   </div>
                   <button
                     onClick={() => setActiveMenu('configuracion')}
@@ -2811,76 +2852,34 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="p-4 rounded-xl bg-[#060c1c] border border-cyan-500/30">
                     <p className="text-[10px] text-slate-400 font-semibold uppercase">Plan Actual</p>
-                    <p className="text-base font-black text-white mt-1">Prueba 12 Días Gratuita</p>
-                    <p className="text-[10px] text-emerald-400 mt-1">{daysLeft} días restantes de acceso completo</p>
+                    <p className="text-base font-black text-white mt-1">Consultar con la academia</p>
+                    <p className="text-[10px] text-slate-400 mt-1">El plan de facturación no está conectado aquí.</p>
                   </div>
 
                   <div className="p-4 rounded-xl bg-[#060c1c] border border-slate-800">
                     <p className="text-[10px] text-slate-400 font-semibold uppercase">Próximo Cobro</p>
-                    <p className="text-base font-black text-cyan-400 mt-1">$39.00 USD</p>
-                    <p className="text-[10px] text-slate-400 mt-1">Fecha: 14 de Noviembre de 2026</p>
+                    <p className="text-base font-black text-cyan-400 mt-1">No disponible</p>
+                    <p className="text-[10px] text-slate-400 mt-1">Consulta el monto y la fecha con la academia.</p>
                   </div>
 
                   <div className="p-4 rounded-xl bg-[#060c1c] border border-slate-800">
                     <p className="text-[10px] text-slate-400 font-semibold uppercase">Estado de Cuenta</p>
-                    <p className="text-base font-black text-emerald-400 mt-1">Al Día</p>
-                    <p className="text-[10px] text-slate-400 mt-1">0 facturas pendientes</p>
+                    <p className="text-base font-black text-white mt-1">No disponible</p>
+                    <p className="text-[10px] text-slate-400 mt-1">El estado de pagos aún no está conectado.</p>
                   </div>
                 </div>
 
-                {/* Historial de Facturas (Confirmed in user interview - Requirement 19: Purge mock data) */}
                 <div className="rounded-xl bg-[#060c1c] border border-slate-800 overflow-hidden">
                   <div className="p-3 bg-slate-900/60 border-b border-slate-800 flex items-center justify-between">
                     <h3 className="text-xs font-bold text-white uppercase tracking-wider">Historial de Facturas y Recibos</h3>
-                    <span className="text-[10px] text-slate-400">Total: {invoices.length} recibos emitidos</span>
                   </div>
-                  {invoices.length === 0 ? (
-                    <div className="p-8 text-center bg-slate-950/40 space-y-2">
-                      <FileText className="w-8 h-8 text-slate-600 mx-auto" />
-                      <p className="text-xs font-bold text-slate-300">No hay facturas ni recibos emitidos</p>
-                      <p className="text-[11px] text-slate-500 max-w-sm mx-auto">
-                        Tus comprobantes de pago de cursos y suscripciones oficiales aparecerán registrados aquí automáticamente.
-                      </p>
-                    </div>
-                  ) : (
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-900/40 text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-800">
-                        <tr>
-                          <th className="p-3">Factura #</th>
-                          <th className="p-3">Fecha</th>
-                          <th className="p-3">Concepto</th>
-                          <th className="p-3">Método</th>
-                          <th className="p-3">Monto</th>
-                          <th className="p-3 text-center">Estado</th>
-                          <th className="p-3 text-right">Recibo</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-800 text-slate-300">
-                        {invoices.map((inv: any) => (
-                          <tr key={inv.id} className="hover:bg-slate-900/50">
-                            <td className="p-3 font-mono font-bold text-cyan-300">{inv.id}</td>
-                            <td className="p-3">{inv.date}</td>
-                            <td className="p-3 text-white font-medium">{inv.concept}</td>
-                            <td className="p-3 text-slate-400">{inv.method}</td>
-                            <td className="p-3 font-mono font-bold text-emerald-400">{inv.amount}</td>
-                            <td className="p-3 text-center">
-                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                                {inv.status}
-                              </span>
-                            </td>
-                            <td className="p-3 text-right">
-                              <button
-                                onClick={() => triggerToast(`¡Descargando Recibo Oficial ${inv.id} en PDF!`)}
-                                className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[10px] font-bold text-cyan-400 cursor-pointer"
-                              >
-                                PDF
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
+                  <div className="p-8 text-center bg-slate-950/40 space-y-2">
+                    <FileText className="w-8 h-8 text-slate-600 mx-auto" />
+                    <p className="text-xs font-bold text-slate-300">Historial no disponible</p>
+                    <p className="text-[11px] text-slate-500 max-w-sm mx-auto">
+                      El historial y los recibos aún no están conectados. Solicita tus comprobantes a la academia.
+                    </p>
+                  </div>
                 </div>
               </div>
             )}
@@ -2896,47 +2895,14 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {/* Formas de Pago Guardadas */}
+                  {/* Formas de Pago */}
                   <div className="p-4 rounded-xl bg-[#060c1c] border border-slate-800 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <h3 className="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-1.5">
-                        <CreditCard className="w-3.5 h-3.5 text-cyan-400" />
-                        <span>Formas de Pago Guardadas</span>
-                      </h3>
-                      <button
-                        onClick={() => setShowAddCardModal(true)}
-                        className="btn-gradient-cyan px-2.5 py-1 rounded-lg text-slate-950 font-black text-[11px] shadow-sm flex items-center gap-1 cursor-pointer"
-                      >
-                        <Plus className="w-3 h-3" />
-                        <span>Agregar</span>
-                      </button>
-                    </div>
-
-                    <div className="space-y-2">
-                      {savedCards.length === 0 ? (
-                        <div className="p-4 rounded-xl bg-slate-900/40 border border-slate-800 text-center">
-                          <p className="text-xs text-slate-300">No tienes métodos de pago guardados.</p>
-                          <p className="text-[10px] text-slate-500 mt-0.5">Al inscribirte a un curso podrás registrar tu tarjeta o cuenta preferida.</p>
-                        </div>
-                      ) : (
-                        savedCards.map((card) => (
-                          <div key={card.id} className="p-3 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-between">
-                            <div className="flex items-center gap-2.5">
-                              <CreditCard className="w-4 h-4 text-cyan-400" />
-                              <div>
-                                <p className="text-xs font-bold text-white">{card.brand} •••• {card.last4}</p>
-                                <p className="text-[10px] text-slate-400">Vence: {card.expiry}</p>
-                              </div>
-                            </div>
-                            {card.isDefault && (
-                              <span className="px-2 py-0.5 rounded text-[9px] font-bold bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
-                                Principal
-                              </span>
-                            )}
-                          </div>
-                        ))
-                      )}
-                    </div>
+                    <h3 className="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-1.5">
+                      <CreditCard className="w-3.5 h-3.5 text-cyan-400" />
+                      <span>Formas de Pago</span>
+                    </h3>
+                    <p className="text-xs text-slate-300">No está disponible registrar tarjetas desde este panel.</p>
+                    <p className="text-[10px] text-slate-400">No introduzcas datos de tu tarjeta aquí. Consulta con la academia cómo realizar tus pagos.</p>
                   </div>
 
                   {/* Seguridad y Passkey */}
@@ -2947,20 +2913,49 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     </h3>
 
                     <div className="space-y-2 text-xs">
-                      <div className="p-3 rounded-lg bg-slate-900/40 border border-slate-800 space-y-2">
+                      <form onSubmit={handleChangePassword} className="p-3 rounded-lg bg-slate-900/40 border border-slate-800 space-y-2">
                         <p className="font-bold text-white">Cambiar Contraseña</p>
                         <input
                           type="password"
-                          placeholder="Nueva contraseña..."
+                          aria-label="Contraseña actual"
+                          autoComplete="current-password"
+                          placeholder="Contraseña actual..."
+                          value={currentPassword}
+                          onChange={event => setCurrentPassword(event.target.value)}
+                          required
                           className="w-full p-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
                         />
+                        <input
+                          type="password"
+                          aria-label="Nueva contraseña"
+                          autoComplete="new-password"
+                          placeholder="Nueva contraseña..."
+                          value={newPassword}
+                          onChange={event => setNewPassword(event.target.value)}
+                          minLength={8}
+                          required
+                          className="w-full p-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
+                        />
+                        <input
+                          type="password"
+                          aria-label="Confirmar nueva contraseña"
+                          autoComplete="new-password"
+                          placeholder="Confirmar nueva contraseña..."
+                          value={confirmNewPassword}
+                          onChange={event => setConfirmNewPassword(event.target.value)}
+                          minLength={8}
+                          required
+                          className="w-full p-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
+                        />
+                        {passwordError && <p role="alert" className="text-rose-300">{passwordError}</p>}
                         <button
-                          onClick={() => triggerToast('¡Contraseña actualizada correctamente!')}
+                          type="submit"
+                          disabled={isChangingPassword}
                           className="w-full py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs cursor-pointer"
                         >
-                          Actualizar Contraseña
+                          {isChangingPassword ? 'Actualizando...' : 'Actualizar Contraseña'}
                         </button>
-                      </div>
+                      </form>
                     </div>
                   </div>
 
@@ -2970,35 +2965,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                       <Bell className="w-3.5 h-3.5 text-cyan-400" />
                       <span>Canales de Notificación</span>
                     </h3>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                      <label className="p-3 rounded-lg bg-slate-900/60 border border-slate-800 flex items-center justify-between cursor-pointer">
-                        <span>Avisos por WhatsApp</span>
-                        <input
-                          type="checkbox"
-                          checked={settingsToggles.whatsappNotifications}
-                          onChange={(e) => setSettingsToggles(prev => ({ ...prev, whatsappNotifications: e.target.checked }))}
-                          className="accent-cyan-500 w-4 h-4"
-                        />
-                      </label>
-                      <label className="p-3 rounded-lg bg-slate-900/60 border border-slate-800 flex items-center justify-between cursor-pointer">
-                        <span>Resumen por Email</span>
-                        <input
-                          type="checkbox"
-                          checked={settingsToggles.emailDigest}
-                          onChange={(e) => setSettingsToggles(prev => ({ ...prev, emailDigest: e.target.checked }))}
-                          className="accent-cyan-500 w-4 h-4"
-                        />
-                      </label>
-                      <label className="p-3 rounded-lg bg-slate-900/60 border border-slate-800 flex items-center justify-between cursor-pointer">
-                        <span>Recordatorio 15m antes</span>
-                        <input
-                          type="checkbox"
-                          checked={settingsToggles.classReminders}
-                          onChange={(e) => setSettingsToggles(prev => ({ ...prev, classReminders: e.target.checked }))}
-                          className="accent-cyan-500 w-4 h-4"
-                        />
-                      </label>
-                    </div>
+                    <p className="text-xs text-slate-300">Los recordatorios por correo o WhatsApp todavía no están configurados.</p>
                   </div>
                 </div>
               </div>
@@ -3089,11 +3056,11 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
             {simulatorStep === 'intro' && (
               <div className="space-y-3 text-xs text-slate-300">
-                <p>Este simulador evalúa vocabulario hotelero VIP y atención a huéspedes en inglés en condiciones reales.</p>
+                <p>Practica vocabulario hotelero y atención a huéspedes en inglés.</p>
                 <div className="p-3 rounded-xl bg-slate-900 border border-slate-800 space-y-1">
-                  <p>• 3 Preguntas de opción múltiple.</p>
+                  <p>• 2 preguntas de opción múltiple, sin límite de tiempo.</p>
                   <p>• Puntuación calculada automáticamente.</p>
-                  <p>• No penaliza tu récord oficial.</p>
+                  <p>• Es solo una práctica: no se registra como examen oficial.</p>
                 </div>
                 <button
                   onClick={() => setSimulatorStep('quiz')}
@@ -3148,14 +3115,19 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
                 <button
                   onClick={() => {
+                    if (quizAnswers[1] === undefined || quizAnswers[2] === undefined) return;
                     const score = (quizAnswers[1] === 0 ? 50 : 0) + (quizAnswers[2] === 0 ? 50 : 0);
                     setQuizScore(score);
                     setSimulatorStep('result');
                   }}
-                  className="w-full btn-gradient-cyan py-2 rounded-xl text-slate-950 font-black text-xs cursor-pointer"
+                  disabled={quizAnswers[1] === undefined || quizAnswers[2] === undefined}
+                  className="w-full btn-gradient-cyan py-2 rounded-xl text-slate-950 font-black text-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   Finalizar & Ver Calificación
                 </button>
+                {(quizAnswers[1] === undefined || quizAnswers[2] === undefined) && (
+                  <p className="text-slate-400">Responde ambas preguntas para ver el resultado.</p>
+                )}
               </div>
             )}
 
@@ -3165,10 +3137,24 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 <h4 className="text-base font-black text-white">¡Simulación Completada!</h4>
                 <p className="text-2xl font-black text-emerald-400 font-mono">{quizScore} / 100</p>
                 <p className="text-xs text-slate-300">
-                  {quizScore && quizScore >= 80 
-                    ? '¡Excelente! Demuestras un alto dominio de inglés hotelero para resorts de lujo.' 
+                  {quizScore !== null && quizScore >= 80
+                    ? '¡Excelente! Respondiste correctamente las preguntas de esta práctica.'
                     : 'Buen intento. Te recomendamos repasar la Unidad 1 en el Aula Virtual.'}
                 </p>
+                <div className="space-y-2 text-left text-xs text-slate-300">
+                  <p>1. {quizAnswers[1] === 0 ? 'Correcta.' : 'Incorrecta.'} Una recomendación cordial incluye ofrecer ayuda para reservar.</p>
+                  <p>2. {quizAnswers[2] === 0 ? 'Correcta.' : 'Incorrecta.'} Ante una queja, discúlpate y ofrece resolverla.</p>
+                </div>
+                <button
+                  onClick={() => {
+                    setQuizAnswers({});
+                    setQuizScore(null);
+                    setSimulatorStep('quiz');
+                  }}
+                  className="px-5 py-2 rounded-xl bg-cyan-800 text-white font-bold text-xs cursor-pointer mr-2"
+                >
+                  Reintentar
+                </button>
                 <button
                   onClick={() => setShowExamSimulatorModal(false)}
                   className="px-5 py-2 rounded-xl bg-slate-800 text-white font-bold text-xs cursor-pointer"
@@ -3288,6 +3274,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 disabled={isSubmittingTask}
                 onClick={() => {
                   setShowTaskSubmitModal(false);
+                  setTaskAttachmentFile(null);
                   setSelectedTaskForSubmit(null);
                 }}
                 className="p-1 text-slate-400 hover:text-white"
@@ -3321,14 +3308,34 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               </div>
 
               <div>
-                <label className="text-[10px] font-bold text-slate-300 block mb-1">Nombre de documento de referencia (opcional; no se adjunta el archivo)</label>
+                <label className="text-[10px] font-bold text-slate-300 block mb-1">
+                  Archivo adjunto opcional (PDF, DOC o DOCX; máximo 10 MB)
+                </label>
                 <input
-                  type="text"
-                  value={taskAttachmentName}
-                  onChange={(e) => setTaskAttachmentName(e.target.value)}
-                  placeholder="Ej. CheckIn_Dialogue_AudioScript_Nardo.docx"
+                  type="file"
+                  accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                  onChange={(event) => {
+                    const file = event.currentTarget.files?.[0] ?? null;
+                    if (!file) {
+                      setTaskAttachmentFile(null);
+                      return;
+                    }
+                    try {
+                      validateStudentTaskAttachment(file);
+                      setTaskAttachmentFile(file);
+                    } catch (error) {
+                      event.currentTarget.value = '';
+                      setTaskAttachmentFile(null);
+                      triggerToast(error instanceof Error ? error.message : 'El archivo no es válido.');
+                    }
+                  }}
                   className="w-full p-2 rounded-lg bg-slate-900 border border-slate-700 text-white focus:outline-none focus:border-cyan-400 text-xs"
                 />
+                {taskAttachmentFile && (
+                  <p className="mt-1 text-[10px] text-cyan-300 break-all">
+                    Archivo seleccionado: {taskAttachmentFile.name}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -3338,6 +3345,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 disabled={isSubmittingTask}
                 onClick={() => {
                   setShowTaskSubmitModal(false);
+                  setTaskAttachmentFile(null);
                   setSelectedTaskForSubmit(null);
                 }}
                 className="px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white cursor-pointer"
@@ -3350,71 +3358,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 className="btn-gradient-cyan px-4 py-1.5 rounded-lg text-xs font-black text-slate-950 cursor-pointer shadow-md hover:scale-102 transition-all"
               >
                 {isSubmittingTask ? 'Enviando...' : 'Enviar Entrega al Profesor'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* 4. Modal Agregar Forma de Pago */}
-      {showAddCardModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-          <form onSubmit={handleAddPaymentCard} className="w-full max-w-md bg-[#070e1c] border border-cyan-500/40 rounded-2xl p-5 shadow-2xl space-y-3">
-            <h3 className="text-sm font-bold text-white">Agregar Forma de Pago</h3>
-            <p className="text-xs text-slate-400">Tus datos están protegidos con cifrado de grado bancario.</p>
-
-            <div className="space-y-2 text-xs">
-              <div>
-                <label className="text-[10px] text-slate-400 block mb-1">Número de Tarjeta</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="4000 1234 5678 9010"
-                  value={newCardNumber}
-                  onChange={(e) => setNewCardNumber(e.target.value)}
-                  className="w-full p-2 rounded-lg bg-slate-900 border border-slate-700 text-white font-mono"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="text-[10px] text-slate-400 block mb-1">Vencimiento (MM/AA)</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="12/28"
-                    value={newCardExpiry}
-                    onChange={(e) => setNewCardExpiry(e.target.value)}
-                    className="w-full p-2 rounded-lg bg-slate-900 border border-slate-700 text-white font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="text-[10px] text-slate-400 block mb-1">CVC</label>
-                  <input
-                    type="password"
-                    required
-                    maxLength={4}
-                    placeholder="123"
-                    value={newCardCvc}
-                    onChange={(e) => setNewCardCvc(e.target.value)}
-                    className="w-full p-2 rounded-lg bg-slate-900 border border-slate-700 text-white font-mono"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setShowAddCardModal(false)}
-                className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                className="btn-gradient-cyan px-4 py-1.5 rounded-lg text-xs font-bold text-slate-950 cursor-pointer"
-              >
-                Guardar Tarjeta
               </button>
             </div>
           </form>
@@ -3485,6 +3428,60 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             <button type="button" onClick={() => setEndedClassroom(null)} aria-label="Cerrar aviso de clase finalizada" className="p-1 text-slate-400 hover:text-white">
               <X className="w-4 h-4" />
             </button>
+          </div>
+        </div>
+      )}
+
+      {courseAwaitingCode && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="student-enrollment-title"
+            className="w-full max-w-md rounded-2xl border border-cyan-500/30 bg-[#07101f] p-5 text-white shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-950 text-cyan-300">
+                  <ShieldCheck className="h-5 w-5" />
+                </div>
+                <h2 id="student-enrollment-title" className="text-base font-black">Confirmar matrícula</h2>
+                <p className="mt-1 text-xs text-cyan-200">{courseAwaitingCode.title}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCourseAwaitingCode(null)}
+                aria-label="Cerrar"
+                className="rounded-lg p-2 text-slate-400 hover:bg-slate-800 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mt-4 text-xs leading-relaxed text-slate-300">
+              Introduce el código personal que recibiste de Punta Cana Academy. Cada código permite una sola matrícula.
+            </p>
+            <form onSubmit={handleRedeemEnrollmentCode} className="mt-4 space-y-3">
+              <label htmlFor="student-enrollment-code" className="block text-xs font-bold text-slate-200">
+                Código de estudiante
+              </label>
+              <input
+                id="student-enrollment-code"
+                value={studentEnrollmentCode}
+                onChange={event => setStudentEnrollmentCode(event.target.value.toUpperCase())}
+                placeholder="PCA-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"
+                autoComplete="off"
+                required
+                maxLength={33}
+                className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-3 font-mono text-sm tracking-wider text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={isRedeemingEnrollmentCode || !studentEnrollmentCode.trim()}
+                className="w-full rounded-xl bg-gradient-to-r from-cyan-400 to-teal-400 px-4 py-3 text-sm font-black text-slate-950 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {isRedeemingEnrollmentCode ? 'Validando código…' : 'Validar código e matricularme'}
+              </button>
+            </form>
           </div>
         </div>
       )}

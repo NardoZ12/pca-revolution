@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CheckCircle2, MessageSquare, ExternalLink, ThumbsUp } from 'lucide-react';
+import { CheckCircle2, ThumbsUp } from 'lucide-react';
 
 interface Review {
   id: string;
@@ -15,18 +15,6 @@ interface Review {
 }
 
 const GOOGLE_REVIEWS: Review[] = [
-  {
-    id: '1',
-    author: 'Yomaira Santana',
-    initials: 'YS',
-    role: 'Egresada de Inglés Hotelero • Friusa',
-    date: 'Hace 2 semanas',
-    rating: 5,
-    text: 'Tomé el curso de Inglés para Hotelería y la experiencia ha sido inmejorable. Las instalaciones en Friusa son muy cómodas y los profesores se enfocan en la fluidez real para atender turistas. ¡Conseguí trabajo en un resort de Bávaro a las tres semanas de terminar!',
-    tag: 'Inglés Hotelero',
-    verified: true,
-    likes: 14,
-  },
   {
     id: '2',
     author: 'Carlos Manuel Rivas',
@@ -50,18 +38,6 @@ const GOOGLE_REVIEWS: Review[] = [
     tag: 'Inteligencia Artificial',
     verified: true,
     likes: 21,
-  },
-  {
-    id: '4',
-    author: 'Marielis De Los Santos',
-    initials: 'MD',
-    role: 'Alumna Sede Friusa • Inglés B2',
-    date: 'Hace 1 mes',
-    rating: 5,
-    text: 'La mejor decisión educativa que he tomado este año. Clases presenciales dinámicas en Plaza Doña Bélgica con aire acondicionado, tecnología de proyección y ambiente muy profesional. La prueba de 12 días me convenció de inscribirme.',
-    tag: 'Sede Friusa',
-    verified: true,
-    likes: 12,
   },
   {
     id: '5',
@@ -92,24 +68,21 @@ const GOOGLE_REVIEWS: Review[] = [
 export const GoogleReviewsSection: React.FC = () => {
   const [filter, setFilter] = useState<string>('Todos');
 
-  const categories = ['Todos', 'Inglés Hotelero', 'Tecnología & Web', 'Inteligencia Artificial', 'Sede Friusa'];
+  const categories = ['Todos', 'Inglés Hotelero', 'Tecnología & Web', 'Inteligencia Artificial'];
 
   const filteredReviews = filter === 'Todos' 
     ? GOOGLE_REVIEWS 
     : GOOGLE_REVIEWS.filter(r => r.tag === filter);
 
   return (
-    <section className="py-16 sm:py-24 px-4 sm:px-6 relative overflow-hidden bg-[#020713] border-t border-cyan-950/40 selection:bg-cyan-500/30 font-sans">
-      {/* Background glow effects */}
-      <div className="absolute top-1/2 left-1/4 -translate-y-1/2 w-[450px] h-[350px] bg-cyan-600/10 blur-[140px] rounded-full pointer-events-none" />
-      <div className="absolute bottom-10 right-1/4 w-[350px] h-[300px] bg-sky-500/10 blur-[130px] rounded-full pointer-events-none" />
-
+    <section className="py-20 sm:py-24 px-4 sm:px-6 relative overflow-hidden bg-surface-light selection:bg-cyan-500/30 font-sans">
+      <div className="absolute inset-0 tex-dots-light [mask-image:linear-gradient(to_bottom,black,transparent_60%)] pointer-events-none" />
       <div className="max-w-7xl mx-auto relative z-10">
         {/* Section Header */}
         <div className="flex flex-col lg:flex-row items-center justify-between gap-6 mb-12 sm:mb-16">
           <div className="text-center lg:text-left max-w-2xl">
             {/* Google Rating Pill */}
-            <div className="inline-flex items-center gap-2.5 px-4 py-1.5 rounded-full liquid-glass text-xs font-bold text-white mb-3 border border-cyan-500/30 shadow-lg">
+            <div className="inline-flex items-center gap-2.5 px-4 py-1.5 rounded-full bg-white text-xs font-bold text-slate-900 mb-3 border border-slate-200 shadow-sm">
               {/* Google G multi-color icon */}
               <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
                 <path
@@ -129,25 +102,25 @@ export const GoogleReviewsSection: React.FC = () => {
                   d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
                 />
               </svg>
-              <span className="font-extrabold text-cyan-300">Google Reviews</span>
-              <span className="text-slate-400">•</span>
-              <span className="text-amber-400 font-extrabold">4.9 / 5.0</span>
-              <span className="text-[11px] text-slate-300 hidden sm:inline">(+180 opiniones)</span>
+              <span className="font-extrabold text-cyan-800">Google Reviews</span>
+              <span className="text-slate-600">•</span>
+              <span className="text-amber-700 font-extrabold">4.9 / 5.0</span>
+              <span className="text-[11px] text-slate-600 hidden sm:inline">(+180 opiniones)</span>
             </div>
 
-            <h2 className="text-3xl sm:text-4xl md:text-5xl font-black text-white tracking-tight leading-tight">
-              Lo que opinan nuestros <span className="text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-sky-400">estudiantes</span>
+            <h2 className="text-3xl sm:text-4xl md:text-5xl font-black text-slate-900 tracking-tight leading-tight">
+              Lo que opinan nuestros <span className="text-transparent bg-clip-text bg-gradient-to-r from-cyan-600 to-blue-600">estudiantes</span>
             </h2>
-            <p className="text-slate-300 text-xs sm:text-sm md:text-base mt-2 leading-relaxed">
-              Testimonios reales y verificados de alumnos en nuestra sede presencial en Friusa y en nuestra plataforma virtual en toda la República Dominicana.
+            <p className="text-slate-600 text-sm md:text-base mt-2 leading-relaxed">
+              Opiniones de estudiantes de Punta Cana Academy.
             </p>
           </div>
 
           {/* Google Score Box */}
-          <div className="liquid-glass rounded-2xl p-4 sm:p-5 border border-cyan-500/30 flex items-center gap-4 shrink-0 shadow-xl backdrop-blur-xl">
-            <div className="w-14 h-14 rounded-2xl bg-cyan-950/80 border border-cyan-400/40 flex flex-col items-center justify-center text-center">
-              <span className="text-2xl font-black text-cyan-300 leading-none">4.9</span>
-              <span className="text-[9px] uppercase font-bold text-slate-400 tracking-wider mt-0.5">de 5</span>
+          <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 flex items-center gap-4 shrink-0 shadow-lg shadow-slate-200/50">
+            <div className="w-14 h-14 rounded-2xl bg-cyan-50 flex flex-col items-center justify-center text-center">
+              <span className="text-2xl font-black text-cyan-800 leading-none">4.9</span>
+              <span className="text-[9px] uppercase font-bold text-slate-600 tracking-wider mt-0.5">de 5</span>
             </div>
             <div>
               <div className="flex items-center gap-1 mb-1">
@@ -157,11 +130,11 @@ export const GoogleReviewsSection: React.FC = () => {
                   </svg>
                 ))}
               </div>
-              <div className="text-xs font-bold text-white flex items-center gap-1.5">
+              <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
                 <span>Puntuación Oficial en Google Maps</span>
               </div>
-              <div className="text-[11px] text-cyan-400 font-medium">
-                Punta Cana Academy • Friusa, Bávaro
+              <div className="text-[11px] text-cyan-700 font-medium">
+                Punta Cana Academy
               </div>
             </div>
           </div>
@@ -175,8 +148,8 @@ export const GoogleReviewsSection: React.FC = () => {
               onClick={() => setFilter(cat)}
               className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer ${
                 filter === cat
-                  ? 'btn-gradient-cyan text-slate-950 shadow-md'
-                  : 'liquid-glass text-slate-300 hover:text-white hover:border-cyan-500/40'
+                  ? 'bg-cyan-700 text-white shadow-md'
+                  : 'bg-white border border-slate-200 text-slate-600 hover:text-cyan-800 hover:border-cyan-400'
               }`}
             >
               {cat}
@@ -189,7 +162,7 @@ export const GoogleReviewsSection: React.FC = () => {
           {filteredReviews.map((rev) => (
             <div
               key={rev.id}
-              className="liquid-glass rounded-3xl p-6 sm:p-7 border border-cyan-900/40 hover:border-cyan-400/50 transition-all duration-300 flex flex-col justify-between shadow-xl relative group"
+              className="bg-white rounded-2xl p-6 sm:p-7 border border-slate-200 hover:border-cyan-300 transition-all duration-300 flex flex-col justify-between shadow-lg shadow-slate-200/50 relative group"
             >
               <div>
                 {/* Header of review: avatar, author, verified badge & Google G */}
@@ -199,21 +172,21 @@ export const GoogleReviewsSection: React.FC = () => {
                       {rev.initials}
                     </div>
                     <div>
-                      <div className="text-sm font-bold text-white flex items-center gap-1.5 leading-snug">
+                      <div className="text-sm font-bold text-slate-900 flex items-center gap-1.5 leading-snug">
                         {rev.verified && (
                           <span title="Reseña verificada" className="inline-flex">
                             <CheckCircle2 className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
                           </span>
                         )}
                       </div>
-                      <div className="text-[11px] text-slate-400 leading-tight">
+                      <div className="text-[11px] text-slate-600 leading-tight">
                         {rev.role}
                       </div>
                     </div>
                   </div>
 
                   {/* Google small icon */}
-                  <div className="w-6 h-6 rounded-full bg-white/10 flex items-center justify-center shrink-0 border border-white/10" title="Reseña de Google">
+                  <div className="w-6 h-6 rounded-full bg-slate-50 flex items-center justify-center shrink-0 border border-slate-200" title="Reseña de Google">
                     <svg className="w-3.5 h-3.5" viewBox="0 0 24 24">
                       <path
                         fill="#4285F4"
@@ -244,22 +217,22 @@ export const GoogleReviewsSection: React.FC = () => {
                       </svg>
                     ))}
                   </div>
-                  <span className="text-[11px] text-slate-400 font-medium">{rev.date}</span>
+                  <span className="text-[11px] text-slate-600 font-medium">{rev.date}</span>
                 </div>
 
                 {/* Review Text */}
-                <p className="text-xs sm:text-sm text-slate-200 leading-relaxed italic mb-4">
+                <p className="text-sm text-slate-600 leading-relaxed italic mb-4">
                   &ldquo;{rev.text}&rdquo;
                 </p>
               </div>
 
               {/* Card Footer: Category badge & Helpful */}
-              <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between text-[11px]">
-                <span className="text-cyan-400 font-bold bg-cyan-950/60 px-2.5 py-0.5 rounded-full border border-cyan-800/40">
+              <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-[11px]">
+                <span className="text-cyan-800 font-bold bg-cyan-50 px-2.5 py-0.5 rounded-full border border-cyan-100">
                   {rev.tag}
                 </span>
-                <span className="text-slate-400 flex items-center gap-1 font-medium">
-                  <ThumbsUp className="w-3 h-3 text-cyan-400" />
+                <span className="text-slate-600 flex items-center gap-1 font-medium">
+                  <ThumbsUp className="w-3 h-3 text-cyan-700" />
                   <span>Útil ({rev.likes})</span>
                 </span>
               </div>
@@ -267,19 +240,6 @@ export const GoogleReviewsSection: React.FC = () => {
           ))}
         </div>
 
-        {/* Bottom CTA to View on Google Maps */}
-        <div className="mt-12 text-center">
-          <a
-            href="https://maps.google.com/?q=Punta+Cana+Academy+Friusa"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-2 px-6 py-3 rounded-full liquid-glass border border-cyan-500/40 hover:border-cyan-300 text-xs sm:text-sm font-bold text-white transition-all hover:bg-cyan-950/40 shadow-xl group cursor-pointer"
-          >
-            <MessageSquare className="w-4 h-4 text-cyan-400 group-hover:scale-110 transition-transform" />
-            <span>Ver todas las opiniones en Google Maps</span>
-            <ExternalLink className="w-3.5 h-3.5 text-cyan-400 ml-1" />
-          </a>
-        </div>
       </div>
     </section>
   );

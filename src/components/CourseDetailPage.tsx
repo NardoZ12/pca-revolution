@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Course, getCoursePriceDisplay } from '../data/coursesData.ts';
 import { Logo } from './Logo.tsx';
 import { Footer } from './Footer.tsx';
@@ -18,6 +18,7 @@ import {
   Sparkles
 } from 'lucide-react';
 import { SecurityBadges } from './SecurityBadges.tsx';
+import { watchTeacherPublicPhoto } from '../lib/teacherPublicPhoto.ts';
 
 interface CourseDetailPageProps {
   course: Course;
@@ -27,6 +28,18 @@ interface CourseDetailPageProps {
   onOpenSignUp: (courseTitle?: string) => void;
   onSelectOtherCourse: (course: Course) => void;
   allCourses: Course[];
+}
+
+function InstructorAvatar({ name, src, className }: { name: string; src?: string; className: string }) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const initials = name.trim().split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0]).join('').toUpperCase();
+  return src && failedSrc !== src ? (
+    <img src={src} alt={name} className={className} onError={() => setFailedSrc(src)} />
+  ) : (
+    <div role="img" aria-label={`Foto no disponible: ${name}`} className={`${className} flex items-center justify-center bg-cyan-950 text-cyan-300 font-bold`}>
+      {initials || '?'}
+    </div>
+  );
 }
 
 export const CourseDetailPage: React.FC<CourseDetailPageProps> = ({
@@ -39,6 +52,19 @@ export const CourseDetailPage: React.FC<CourseDetailPageProps> = ({
   allCourses,
 }) => {
   const [activeTab, setActiveTab] = useState<'descripcion' | 'temario' | 'instructor'>('descripcion');
+  const [teacherPhoto, setTeacherPhoto] = useState<{ uid: string; url: string | null } | null>(null);
+
+  useEffect(() => {
+    const uid = course.ownerUid;
+    if (!uid) return;
+    return watchTeacherPublicPhoto(uid, url => setTeacherPhoto({ uid, url }), error => {
+      console.warn('No se pudo cargar la foto del docente:', error);
+      setTeacherPhoto({ uid, url: null });
+    });
+  }, [course.ownerUid]);
+  const instructorPhoto = teacherPhoto && teacherPhoto.uid === course.ownerUid
+    ? teacherPhoto.url || course.instructorAvatar
+    : course.instructorAvatar;
 
   return (
     <div className="min-h-screen bg-[#020713] text-white selection:bg-cyan-500/30 font-sans">
@@ -131,8 +157,8 @@ export const CourseDetailPage: React.FC<CourseDetailPageProps> = ({
               <div className="flex items-center gap-2">
                 <MapPin className="w-5 h-5 text-emerald-400 shrink-0" />
                 <div>
-                  <div className="text-sm font-bold text-white">Friusa & Virtual</div>
-                  <div className="text-[11px] text-slate-400">Modalidad Híbrida</div>
+                  <div className="text-sm font-bold text-white">100% Online</div>
+                  <div className="text-[11px] text-slate-400">Modalidad virtual</div>
                 </div>
               </div>
 
@@ -147,9 +173,9 @@ export const CourseDetailPage: React.FC<CourseDetailPageProps> = ({
 
             {/* Instructor Quick Card */}
             <div className="flex items-center gap-4 p-4 rounded-2xl liquid-glass border border-cyan-900/30">
-              <img
-                src={course.instructorAvatar}
-                alt={course.instructor}
+              <InstructorAvatar
+                src={instructorPhoto}
+                name={course.instructor}
                 className="w-14 h-14 rounded-full object-cover border-2 border-cyan-400 shrink-0 shadow-md"
               />
               <div>
@@ -176,7 +202,7 @@ export const CourseDetailPage: React.FC<CourseDetailPageProps> = ({
                   {course.longDescription}
                 </p>
                 <p className="text-slate-300 text-xs sm:text-sm leading-relaxed">
-                  En Punta Cana Academy nuestro enfoque no es meramente teórico. Cada estudiante combina sesiones presenciales en nuestras instalaciones de Plaza Doña Bélgica (Friusa) con prácticas inmersivas en entornos hoteleros y laboratorios digitales. Los grupos reducidos garantizan retroalimentación constante del docente.
+                  En Punta Cana Academy nuestro enfoque combina aprendizaje online, prácticas y recursos digitales con el acompañamiento del docente.
                 </p>
               </div>
 
@@ -219,7 +245,7 @@ export const CourseDetailPage: React.FC<CourseDetailPageProps> = ({
                   <GraduationCap className="w-4 h-4 shrink-0" /> Punta Cana Academy
                 </span>
                 <span className="text-emerald-300 text-[11px] shrink-0">
-                  Friusa & Online
+                  100% Online
                 </span>
               </div>
             </div>
@@ -252,8 +278,6 @@ export const CourseDetailPage: React.FC<CourseDetailPageProps> = ({
                   <span>Consultar Pro Caribe</span>
                 </button>
               </div>
-              <p className="mb-3 text-xs text-amber-300">Las compras, inscripciones y activaciones de membresía están temporalmente suspendidas.</p>
-
               {/* Title: 'Inicia tu Prueba Hoy Mismo' (Req 4) */}
               <div className="text-xl sm:text-2xl font-black text-white mb-2">
                 Inicia tu Prueba <span className="text-cyan-400">Hoy Mismo</span>
@@ -420,9 +444,9 @@ export const CourseDetailPage: React.FC<CourseDetailPageProps> = ({
           {activeTab === 'instructor' && (
             <div className="liquid-glass rounded-3xl p-6 sm:p-8 border border-cyan-900/30 animate-fadeIn">
               <div className="flex flex-col sm:flex-row items-center sm:items-start gap-6 text-center sm:text-left">
-                <img
-                  src={course.instructorAvatar}
-                  alt={course.instructor}
+                <InstructorAvatar
+                  src={instructorPhoto}
+                  name={course.instructor}
                   className="w-20 sm:w-24 h-20 sm:h-24 rounded-full object-cover border-4 border-cyan-400 shadow-xl shrink-0"
                 />
                 <div>

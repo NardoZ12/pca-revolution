@@ -9,7 +9,8 @@ import {
   sendEmailVerification,
   signOut as fbSignOut,
   onAuthStateChanged,
-  User as FirebaseUser
+  User as FirebaseUser,
+  connectAuthEmulator
 } from 'firebase/auth';
 import { 
   getFirestore, 
@@ -18,8 +19,10 @@ import {
   getDoc, 
   updateDoc, 
   collection, 
-  serverTimestamp
+  serverTimestamp,
+  connectFirestoreEmulator
 } from 'firebase/firestore';
+import { connectStorageEmulator, getStorage } from 'firebase/storage';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { resolveFirebaseConfig } from './firebaseConfig';
 
@@ -34,7 +37,21 @@ const app = !getApps().length ? initializeApp(selectedConfig) : getApp();
 
 export const auth = getAuth(app);
 export const db = getFirestore(app);
+export const storage = getStorage(app);
 export const googleProvider = new GoogleAuthProvider();
+
+if (import.meta.env?.DEV === true && import.meta.env?.VITE_USE_FIREBASE_EMULATORS === 'true') {
+  const proxyEnabled = import.meta.env?.VITE_FIREBASE_EMULATOR_PROXY === 'true';
+  const emulatorHost = proxyEnabled ? window.location.hostname : '127.0.0.1';
+  const emulatorPort = proxyEnabled ? Number(window.location.port) : undefined;
+  const emulatorOrigin = proxyEnabled
+    ? `${window.location.protocol}//${window.location.host}`
+    : 'http://127.0.0.1';
+  connectAuthEmulator(auth, `${emulatorOrigin}${proxyEnabled ? '' : ':9099'}`, { disableWarnings: true });
+  connectFirestoreEmulator(db, emulatorHost, emulatorPort || 8189);
+  connectStorageEmulator(storage, emulatorHost, emulatorPort || 9199);
+  console.info('Firebase está conectado a los emuladores locales.');
+}
 
 export interface StudentProfile {
   uid: string;
@@ -45,6 +62,7 @@ export interface StudentProfile {
   trialStartDate?: string;
   trialExpiresAt?: string;
   enrolledCourses: string[];
+  pendingCourseId?: string;
   attendanceRate: number;
   averageGrade: number;
   completedLessons: string[];

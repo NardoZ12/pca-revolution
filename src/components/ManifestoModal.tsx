@@ -55,7 +55,7 @@ export const ManifestoModal: React.FC<ManifestoModalProps> = ({ isOpen, onClose 
 
             <div className="liquid-glass rounded-2xl p-4 border border-cyan-500/20 text-center">
               <HeartHandshake className="w-5 h-5 mx-auto mb-2 text-emerald-400" />
-              <div className="font-bold text-xs text-white">Comunidad Friusa</div>
+              <div className="font-bold text-xs text-white">Comunidad online</div>
               <div className="text-[11px] text-slate-400 mt-1">Punta Cana para el mundo.</div>
             </div>
           </div>

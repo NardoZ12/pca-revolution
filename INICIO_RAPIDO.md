@@ -219,36 +219,22 @@ Vas a testear?    → PLAN_ACCION "Pruebas" + GUIA "Verificación" + DIAGRAMA
 
 ---
 
-## 💡 QUICK FACTS
+## 💡 ESTADO VERIFICADO DEL CÓDIGO
 
-| Pregunta | Respuesta |
-|----------|-----------|
-| ¿Qué está mal? | 8 errores identificados en VirtualClassroom |
-| ¿Cuál es el peor? | Chat que pierde mensajes + Sin notificaciones |
-| ¿Cuánto tiempo arreglarlo? | 10-13 horas de desarrollo |
-| ¿Se puede hacer hoy? | Sí, parcialmente (5-6 horas para lo crítico) |
-| ¿Hay riesgo? | No, cambios son seguros |
-| ¿Necesito ayuda? | Sí si es primera vez (1-2 hrs orientación) |
-| ¿Después funciona 100%? | Sí, garantizado |
+Revisado el 8 de diciembre de 2026:
 
----
+| Funcionalidad | Estado actual |
+|---------------|---------------|
+| Historial del chat | Se reemplaza con la lista completa recibida de Firestore; no debe anexarse cada snapshot porque duplicaría mensajes. |
+| Fin de clase | El estudiante ve el aviso de clase finalizada y puede volver a su panel. |
+| Conexión LiveKit | Se reintenta automáticamente hasta 3 veces, con esperas crecientes; también queda disponible el botón de reintento manual. |
+| Aviso de clase en vivo | El panel del estudiante muestra un aviso y solicita permiso para notificación del navegador. Requiere que el panel esté abierto y permiso concedido; no es una notificación push del servidor. |
 
-## ⚡ 3 COSAS CRÍTICAS QUE DEBES SABER
+### Pendiente
 
-### #1: Chat pierde mensajes
-**Dónde:** Línea ~137 en `VirtualClassroom.tsx`
-**Por qué:** `setChatMessages()` reemplaza todo en lugar de agregar
-**Arreglarlo:** 10 líneas de código (5 minutos)
+Si se necesitan avisos cuando el estudiante no tiene el panel abierto, hace falta implementar y desplegar una solución de notificaciones push del servidor. La propuesta antigua de Cloud Function de esta guía no está implementada ni validada para el esquema actual.
 
-### #2: No hay notificaciones
-**Dónde:** Falta Cloud Function de Firebase
-**Por qué:** Estudiantes no saben que clase está en vivo
-**Arreglarlo:** Crear Cloud Function (90 minutos)
-
-### #3: LiveKit no reintenta
-**Dónde:** Línea ~125 en `VirtualClassroom.tsx`
-**Por qué:** Si falla, se queda "Offline" para siempre
-**Arreglarlo:** Agregar reintentos automáticos (20 minutos)
+No se garantiza que todos los escenarios de producción estén cubiertos: las clases deben probarse con cuentas inscritas y una conexión real de LiveKit.
 
 ---
 

@@ -1,0 +1,73 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function validCourseId(courseId) {
+      return courseId.matches('^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$');
+    }
+
+    function hasVerifiedCourseAccess(studentUid, courseId) {
+      let accessPath = /databases/(default)/documents/students/$(studentUid)/course_access/$(courseId);
+      let coursePath = /databases/(default)/documents/courses/$(courseId);
+      return validCourseId(courseId) &&
+        firestore.exists(coursePath) &&
+        firestore.get(coursePath).data.get('status', '') == 'published' &&
+        firestore.exists(accessPath) &&
+        firestore.get(accessPath).data.get('active', false) == true &&
+        (firestore.get(accessPath).data.get('requiresManualCode', false) == false ||
+          (firestore.get(accessPath).data.get('requiresManualCode', false) == true &&
+            firestore.get(accessPath).data.get('manualCodeRedeemed', false) == true)) &&
+        (!firestore.get(accessPath).data.keys().hasAny(['expiresAt']) ||
+          (firestore.get(accessPath).data.expiresAt is timestamp &&
+            firestore.get(accessPath).data.expiresAt > request.time));
+    }
+
+    function ownsAcademicCourse(courseId) {
+      let assignmentPath = /databases/(default)/documents/course_owner_assignments/$(courseId);
+      let coursePath = /databases/(default)/documents/courses/$(courseId);
+      return signedIn() &&
+        request.auth.token.get('email_verified', false) == true &&
+        validCourseId(courseId) &&
+        firestore.exists(coursePath) &&
+        firestore.get(coursePath).data.get('status', '') == 'published' &&
+        (!firestore.exists(assignmentPath) ||
+          firestore.get(assignmentPath).data.get('ownerUid', '') == request.auth.uid) &&
+        firestore.get(coursePath).data.get('ownerUid', '') in ['', null, request.auth.uid] &&
+        ((firestore.exists(assignmentPath) &&
+            firestore.get(assignmentPath).data.get('ownerUid', '') == request.auth.uid) ||
+          firestore.get(coursePath).data.get('ownerUid', '') == request.auth.uid);
+    }
+
+    function validUpload(fileName) {
+      return request.resource.size > 0 &&
+        request.resource.size <= 10 * 1024 * 1024 &&
+        fileName.matches('^attachment\\.(pdf|doc|docx)$') &&
+        request.resource.contentType in [
+          'application/pdf',
+          'application/msword',
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+        ];
+    }
+
+    match /student-submissions/{studentUid}/{courseId}/{submissionId}/{fileName} {
+      allow read: if signedIn() &&
+        (request.auth.uid == studentUid || ownsAcademicCourse(courseId));
+      allow create: if signedIn() &&
+        request.auth.uid == studentUid &&
+        request.auth.token.get('email_verified', false) == true &&
+        submissionId.matches('^sub_[a-zA-Z0-9_-]{1,120}$') &&
+        resource == null &&
+        hasVerifiedCourseAccess(studentUid, courseId) &&
+        validUpload(fileName);
+      allow update: if false;
+      allow delete: if signedIn() &&
+        request.auth.uid == studentUid &&
+        !firestore.exists(
+          /databases/(default)/documents/submissions/$(submissionId)
+        );
+    }
+  }
+}

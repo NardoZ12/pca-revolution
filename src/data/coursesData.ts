@@ -65,8 +65,6 @@ export const OFFICIAL_COURSE_CATEGORIES = [
 
 export const OFFICIAL_COURSE_MODALITIES = [
   { value: '100% Virtual', label: '100% Virtual (Campus & Aula en Vivo interactiva)', active: true },
-  { value: 'Presencial', label: 'Presencial en Sede Friusa (Próximamente disponible)', active: false },
-  { value: 'Semi-Presencial', label: 'Semi-Presencial / Híbrida (Próximamente disponible)', active: false },
 ] as const;
 
 export const COURSES_LIST: Course[] = [
@@ -405,6 +403,8 @@ export const COURSES_LIST: Course[] = [
 import { auth, db } from '../lib/firebase.ts';
 import { useSyncExternalStore } from 'react';
 import type { TeacherCourse } from '../types/instructor.ts';
+import { watchTeacherPublicPhoto } from '../lib/teacherPublicPhoto.ts';
+import { buildPublishedCourseCurriculum } from '../lib/publishedCourseCurriculum.ts';
 import { 
   collection, 
   doc, 
@@ -415,6 +415,31 @@ import {
   runTransaction
 } from 'firebase/firestore';
 
+export function mergeCourseCatalog(baseCourses: Course[], cloudCourses: Course[]): Course[] {
+  const cloudById = new Map(cloudCourses.map(course => [course.id, course]));
+  const baseIds = new Set(baseCourses.map(course => course.id));
+  const mergedBase = baseCourses.flatMap(base => {
+    const cloud = cloudById.get(base.id);
+    if (!cloud) return [base];
+    if (cloud.status !== 'published' || cloud.badge === 'Borrador') return [];
+    return [{
+      ...base,
+      ...cloud,
+      description: cloud.description && cloud.description !== 'Curso publicado en Punta Cana Academy.'
+        ? cloud.description
+        : base.description,
+      longDescription: cloud.longDescription?.trim() ? cloud.longDescription : base.longDescription,
+      highlights: Array.isArray(cloud.highlights) ? cloud.highlights : base.highlights,
+      whatYouWillLearn: Array.isArray(cloud.whatYouWillLearn) ? cloud.whatYouWillLearn : base.whatYouWillLearn,
+      syllabus: Array.isArray(cloud.syllabus) ? cloud.syllabus : base.syllabus,
+    }];
+  });
+  const publishedAdditions = cloudCourses.filter(course =>
+    !baseIds.has(course.id) && course.status === 'published' && course.badge !== 'Borrador'
+  );
+  return [...mergedBase, ...publishedAdditions];
+}
+
 // In-memory runtime courses cache synced with Firestore
 let inMemoryCourses: Course[] = [...COURSES_LIST];
 let isFirestoreListening = false;
@@ -423,11 +448,48 @@ let catalogSnapshot: { courses: Course[]; error: string | null } = {
   error: null,
 };
 const catalogSubscribers = new Set<() => void>();
+let latestCloudCourses: Course[] = [];
+const teacherPhotoUrls = new Map<string, string>();
+const teacherPhotoSubscriptions = new Map<string, () => void>();
 
 function updateCatalog(courses: Course[], error: string | null) {
   inMemoryCourses = courses;
   catalogSnapshot = { courses, error };
   catalogSubscribers.forEach(listener => listener());
+}
+
+function refreshCatalog() {
+  const courses = mergeCourseCatalog(COURSES_LIST, latestCloudCourses).map(course => {
+    const photo = course.ownerUid ? teacherPhotoUrls.get(course.ownerUid) : undefined;
+    return photo ? { ...course, instructorAvatar: photo } : course;
+  });
+  updateCatalog(courses, catalogSnapshot.error);
+}
+
+function syncTeacherPhotoSubscriptions(courses: Course[]) {
+  const ownerUids = new Set(courses
+    .filter(course => course.status === 'published' && course.ownerUid)
+    .map(course => course.ownerUid!));
+
+  for (const [uid, unsubscribe] of teacherPhotoSubscriptions) {
+    if (!ownerUids.has(uid)) {
+      unsubscribe();
+      teacherPhotoSubscriptions.delete(uid);
+      teacherPhotoUrls.delete(uid);
+    }
+  }
+
+  for (const uid of ownerUids) {
+    if (teacherPhotoSubscriptions.has(uid)) continue;
+    const unsubscribe = watchTeacherPublicPhoto(uid, avatarUrl => {
+      if (avatarUrl) teacherPhotoUrls.set(uid, avatarUrl);
+      else teacherPhotoUrls.delete(uid);
+      refreshCatalog();
+    }, error => {
+      console.warn('No se pudo actualizar la foto pública del docente:', error);
+    });
+    teacherPhotoSubscriptions.set(uid, unsubscribe);
+  }
 }
 
 function subscribeToCatalog(listener: () => void): () => void {
@@ -445,7 +507,9 @@ function initCoursesFirestoreSync() {
   isFirestoreListening = true;
 
   try {
-    const colRef = query(collection(db, 'courses'), where('status', '==', 'published'));
+    const colRef = query(collection(db, 'courses'), where('status', 'in', [
+      'published', 'draft', 'under_review', 'deleted',
+    ]));
     onSnapshot(colRef, (snapshot) => {
       const cloudCourses: Course[] = [];
       snapshot.forEach(docSnap => {
@@ -458,29 +522,10 @@ function initCoursesFirestoreSync() {
           syllabus: Array.isArray(data.syllabus) ? data.syllabus : [],
         } as Course);
       });
-
-      const cloudMap = new Map(cloudCourses.map(c => [c.id, c]));
-      let merged = [...COURSES_LIST];
-      merged = merged.map(base => {
-        const cloud = cloudMap.get(base.id);
-        if (!cloud) return base;
-        return {
-          ...base,
-          ...cloud,
-          description: cloud.description && cloud.description !== 'Curso publicado en Punta Cana Academy.'
-            ? cloud.description
-            : base.description,
-          highlights: cloud.highlights?.length ? cloud.highlights : base.highlights,
-          whatYouWillLearn: cloud.whatYouWillLearn?.length ? cloud.whatYouWillLearn : base.whatYouWillLearn,
-          syllabus: cloud.syllabus?.length ? cloud.syllabus : base.syllabus,
-        };
-      });
-
-      const baseIds = new Set(merged.map(c => c.id));
-      const newCloudOnes = cloudCourses.filter(c => !baseIds.has(c.id));
-      updateCatalog([...merged, ...newCloudOnes].filter(c =>
-        (!c.status || c.status === 'published') && c.badge !== 'Borrador'
-      ), null);
+      latestCloudCourses = cloudCourses;
+      syncTeacherPhotoSubscriptions(cloudCourses);
+      refreshCatalog();
+      if (catalogSnapshot.error) updateCatalog(catalogSnapshot.courses, null);
     }, (err) => {
       console.warn('Firestore courses sync warning:', err.message);
       updateCatalog(inMemoryCourses, 'No se pudo actualizar el catálogo. Comprueba tu conexión.');
@@ -528,6 +573,9 @@ export async function saveTeacherCourse(
   const isOfficial = COURSES_LIST.some(item => item.id === course.id);
   const publicRef = doc(db, 'courses', course.id);
   const teacherRef = doc(db, 'teacher_courses', course.id);
+  const curriculum = teacherCourse.status === 'published'
+    ? buildPublishedCourseCurriculum(teacherCourse, 'instructor' in course ? course.instructor : '')
+    : null;
   await runTransaction(db, async transaction => {
     const existing = await transaction.get(publicRef);
     const storedTeacherCourse = await transaction.get(teacherRef);
@@ -546,6 +594,27 @@ export async function saveTeacherCourse(
       updatedAt: serverTimestamp(),
     });
     transaction.set(teacherRef, { ownerUid, course: teacherCourse, updatedAt: serverTimestamp() });
+    if (curriculum) {
+      const { index, units, topics } = curriculum;
+      const curriculumRef = doc(db, 'course_curricula', course.id);
+      transaction.set(curriculumRef, {
+        ...index,
+        ownerUid,
+        updatedAt: serverTimestamp(),
+      });
+      for (const unit of units) {
+        transaction.set(doc(db, 'course_curricula', course.id, 'revisions', index.activeRevision, 'units', unit.id), {
+          ...unit,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      for (const topic of topics) {
+        transaction.set(doc(db, 'course_curricula', course.id, 'revisions', index.activeRevision, 'topics', topic.id), {
+          ...topic,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
   });
 }
 export async function removeTeacherCourse(courseId: string, ownerUid: string, mayClaimOfficialCourse: boolean): Promise<void> {

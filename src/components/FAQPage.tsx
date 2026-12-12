@@ -32,16 +32,16 @@ const FAQ_DATA: FAQItem[] = [
     id: 'prueba-12-dias',
     category: 'admisiones',
     question: '¿Cómo funciona exactamente la prueba gratuita de 12 días?',
-    answer: 'Al registrarte en línea obtienes acceso ilimitado e inmediato al aula virtual y a los módulos introductorios de tu programa, además del derecho de asistir a dos clases presenciales en nuestro campus de Friusa. Durante estos 12 días puedes evaluar la metodología, interactuar con los docentes y comprobar la plataforma sin ningún compromiso de pago ni permanencia.',
+    answer: 'Contacta con la academia para conocer las condiciones actuales de acceso al aula virtual y a los cursos online.',
     highlight: 'Acceso inmediato sin tarjeta de crédito obligatoria ni compromiso.',
     icon: Clock,
   },
   {
-    id: 'ubicacion-presencial',
+    id: 'modalidad-online',
     category: 'academia',
-    question: '¿Dónde está ubicada la sede presencial y qué facilidades tiene?',
-    answer: 'Nuestro campus físico está ubicado en la Av. Estados Unidos 41201, Plaza Doña Bélgica, Local L5 (Segundo Nivel), en Friusa, Bávaro / Punta Cana. Las aulas cuentan con aire acondicionado de alta eficiencia, conectividad de fibra óptica dedicada, pantallas interactivas de proyección y parqueo vigilado.',
-    highlight: 'Ubicación céntrica en Friusa con fácil acceso en transporte público.',
+    question: '¿Cómo se imparten las clases?',
+    answer: 'Los cursos de Punta Cana Academy se imparten online a través del campus virtual.',
+    highlight: 'Modalidad 100% online.',
     icon: MapPin,
   },
   {
@@ -56,7 +56,7 @@ const FAQ_DATA: FAQItem[] = [
     id: 'turnos-rotativos',
     category: 'academia',
     question: 'Trabajo en hotelería con turnos rotativos, ¿puedo estudiar a mi propio ritmo?',
-    answer: '¡Totalmente! Diseñamos nuestra metodología híbrida y 100% online pensando específicamente en la realidad laboral de la zona este. Si tu turno te impide asistir a una sesión presencial en Friusa, todas las clases quedan grabadas en alta definición en el aula virtual con acceso las 24 horas del día, los 7 días de la semana, para que avances a tu conveniencia sin perder el ritmo.',
+    answer: 'Las clases son online. Consulta con la academia los horarios y recursos disponibles para cada curso.',
     highlight: 'Flexibilidad 24/7 adaptada a turnos rotativos de resorts y aeropuertos.',
     icon: Laptop,
   },
@@ -72,7 +72,7 @@ const FAQ_DATA: FAQItem[] = [
     id: 'metodos-pago-rd',
     category: 'pagos',
     question: '¿Qué métodos de pago aceptan en República Dominicana?',
-    answer: 'Aceptamos transferencias bancarias nacionales en pesos dominicanos (DOP) y dólares (USD) a través de Banco Popular Dominicano, BHD y Banreservas. También puedes pagar con tarjetas de crédito/débito locales o internacionales (Visa, Mastercard), o en efectivo directamente en la secretaría académica de nuestra sede en Friusa.',
+    answer: 'Consulta con la academia las opciones disponibles para realizar tu pago. Los pagos online aún no están habilitados.',
     highlight: 'Transferencias Banco Popular, BHD, Banreservas, tarjetas y efectivo.',
     icon: CreditCard,
   },
@@ -95,17 +95,17 @@ const FAQ_DATA: FAQItem[] = [
   {
     id: 'cambio-modalidad',
     category: 'academia',
-    question: '¿Puedo alternar entre clases presenciales en Friusa y clases online?',
-    answer: 'Sí. Nuestra modalidad es verdaderamente híbrida: puedes cursar la teoría y laboratorios desde la comodidad de tu hogar y acudir a la sede de Friusa para talleres de inmersión conversacional o soporte docente personalizado, o viceversa, sin costo adicional ni trámites engorrosos.',
-    highlight: 'Libertad de alternar entre campus presencial y plataforma online.',
+    question: '¿Puedo estudiar desde cualquier lugar?',
+    answer: 'Sí. Los cursos se ofrecen online a través de la plataforma.',
+    highlight: 'Formación 100% online.',
     icon: GraduationCap,
   },
   {
     id: 'soporte-docente',
     category: 'academia',
     question: '¿Cómo recibo ayuda si tengo dudas durante mis clases o proyectos?',
-    answer: 'Cada programa cuenta con tutores dedicados que responden dudas a través de la mesa de ayuda del aula virtual, canales de mensajería y sesiones de asesoría académica programadas semanalmente. Además, en la sede física de Friusa dispones de horarios de consulta presencial directa con los profesores titulares.',
-    highlight: 'Mesa de ayuda digital permanente y asesorías presenciales semanales.',
+    answer: 'Puedes consultar con la academia los canales de comunicación y acompañamiento docente disponibles para tu curso.',
+    highlight: 'Acompañamiento online.',
     icon: HelpCircle,
   }
 ];
@@ -238,7 +238,7 @@ export const FAQPage: React.FC<FAQPageProps> = ({
           </h1>
 
           <p className="text-sm sm:text-base text-slate-300 max-w-2xl mx-auto leading-relaxed">
-            Todo lo que necesitas saber sobre las inscripciones, la sede en Friusa, la prueba gratuita de 12 días, certificaciones con validación QR y metodologías de estudio.
+            Información sobre inscripciones, cursos online y metodologías de estudio.
           </p>
 
           {/* Search Bar */}
@@ -249,7 +249,7 @@ export const FAQPage: React.FC<FAQPageProps> = ({
                 type="text"
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
-                placeholder="Buscar por palabra clave (ej. prueba, certificado, friusa, horarios, pago)..."
+                placeholder="Buscar por palabra clave (ej. curso, certificado, horarios, pago)..."
                 className="w-full bg-transparent px-3 py-2 text-xs sm:text-sm text-white placeholder-slate-400 focus:outline-none"
               />
               {searchQuery && (
@@ -301,7 +301,7 @@ export const FAQPage: React.FC<FAQPageProps> = ({
             <HelpCircle className="w-10 h-10 text-cyan-400/60 mx-auto" />
             <h3 className="text-base font-bold text-white">No encontramos preguntas que coincidan con tu búsqueda</h3>
             <p className="text-xs text-slate-300 max-w-md mx-auto">
-              Intenta con otros términos o comunícate directamente con nuestro equipo de admisiones en Friusa por WhatsApp.
+              Intenta con otros términos o comunícate con nuestro equipo de admisiones por WhatsApp.
             </p>
             <div className="pt-2 flex justify-center gap-3">
               <button
@@ -393,7 +393,7 @@ export const FAQPage: React.FC<FAQPageProps> = ({
                 ¿Tienes una consulta específica o no encuentras tu respuesta?
               </h3>
               <p className="text-xs sm:text-sm text-slate-300 mt-1">
-                Nuestro equipo de admisiones en Friusa te atiende directamente por WhatsApp o vía llamada telefónica.
+                Nuestro equipo de admisiones te atiende por WhatsApp o vía llamada telefónica.
               </p>
             </div>
           </div>

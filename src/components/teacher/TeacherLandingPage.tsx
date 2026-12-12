@@ -528,7 +528,7 @@ export const TeacherLandingPage: React.FC<TeacherLandingPageProps> = ({
 
           <div className="text-center md:text-right text-[11px] text-slate-500">
             <p>© {new Date().getFullYear()} Punta Cana Academy Inc. Todos los derechos reservados.</p>
-            <p className="text-[10px] text-slate-600 mt-0.5">Sede Friusa & Campus Virtual Bávaro-Punta Cana</p>
+            <p className="text-[10px] text-slate-600 mt-0.5">Campus virtual Punta Cana Academy</p>
           </div>
         </div>
       </footer>

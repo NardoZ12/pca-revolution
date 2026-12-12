@@ -3,7 +3,6 @@ import { Logo } from './Logo.tsx';
 import { Footer } from './Footer.tsx';
 import { 
   ArrowLeft, 
-  MapPin, 
   Mail, 
   Phone, 
   Instagram, 
@@ -96,7 +95,7 @@ export const ContactPage: React.FC<ContactPageProps> = ({
             Contáctanos
           </h1>
           <p className="text-slate-300 text-sm sm:text-base md:text-lg leading-relaxed max-w-2xl mx-auto">
-            ¿Tienes preguntas sobre nuestras clases presenciales en Friusa o nuestra modalidad online? Estamos a tu disposición para ayudarte a elegir el mejor camino para tu futuro.
+            ¿Tienes preguntas sobre nuestras clases online? Estamos a tu disposición para ayudarte a elegir el mejor camino para tu futuro.
           </p>
         </div>
       </div>
@@ -111,7 +110,7 @@ export const ContactPage: React.FC<ContactPageProps> = ({
                 Comunícate con Nosotros
               </h2>
               <p className="text-slate-300 text-sm leading-relaxed">
-                Visítanos en nuestras instalaciones en Plaza Doña Bélgica o contáctanos por WhatsApp, teléfono o correo electrónico. Nuestro equipo responde en menos de 24 horas.
+                Contáctanos por WhatsApp, teléfono o correo electrónico.
               </p>
             </div>
 
@@ -154,25 +153,6 @@ export const ContactPage: React.FC<ContactPageProps> = ({
                   </a>
                   <div className="text-xs text-slate-400 mt-0.5">
                     Admisiones, empresas y tutorías
-                  </div>
-                </div>
-              </div>
-
-              {/* Address Card */}
-              <div className="liquid-glass rounded-2xl p-4 sm:p-5 flex items-start gap-4 border border-cyan-900/40">
-                <div className="w-11 h-11 rounded-xl bg-cyan-950/80 border border-cyan-500/30 flex items-center justify-center text-cyan-400 shrink-0">
-                  <MapPin className="w-5 h-5" />
-                </div>
-                <div>
-                  <div className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                    Sede Presencial
-                  </div>
-                  <div className="text-sm font-bold text-white leading-snug">
-                    Av. Estados Unidos 41201, Plaza Doña Belgica<br />
-                    Local L5, Segundo Nivel, Punta Cana 23000 (Friusa)
-                  </div>
-                  <div className="text-xs text-cyan-400 mt-1">
-                    República Dominicana
                   </div>
                 </div>
               </div>
@@ -348,42 +328,6 @@ export const ContactPage: React.FC<ContactPageProps> = ({
           </div>
         </div>
 
-        {/* Map Section matching image_843bbb8e.png */}
-        <div className="space-y-4 pt-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div>
-              <h3 className="text-xl font-bold text-white flex items-center gap-2">
-                <MapPin className="w-5 h-5 text-cyan-400" />
-                Ubicación de Nuestra Sede en Friusa
-              </h3>
-              <p className="text-xs sm:text-sm text-slate-300">
-                Plaza Doña Bélgica, Local L5, Segundo Nivel. Av. Estados Unidos, Punta Cana 23000.
-              </p>
-            </div>
-            <a
-              href="https://maps.google.com/?q=Plaza+Dona+Belgica+Punta+Cana"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="px-4 py-2 rounded-full liquid-glass text-xs font-bold text-cyan-300 hover:text-white border border-cyan-500/30 text-center"
-            >
-              Abrir en Google Maps →
-            </a>
-          </div>
-
-          <div className="rounded-3xl overflow-hidden border border-cyan-500/30 shadow-2xl h-80 relative group">
-            <iframe
-              title="Mapa de Punta Cana Academy - Plaza Doña Bélgica Friusa"
-              src="https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3780.2452391030386!2d-68.4239845239775!3d18.65306638246473!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x8ea8ebba9c0e66eb%3A0x643cf655160d70eb!2sFriusa%2C%20Bavaro%2023000%2C%20Dominican%20Republic!5e0!3m2!1sen!2sus!4v1714589000000!5m2!1sen!2sus"
-              width="100%"
-              height="100%"
-              style={{ border: 0, filter: 'invert(90%) hue-rotate(180deg) contrast(1.15)' }}
-              allowFullScreen={false}
-              loading="lazy"
-              referrerPolicy="no-referrer-when-downgrade"
-              className="w-full h-full"
-            />
-          </div>
-        </div>
       </main>
 
       {/* Page Footer */}

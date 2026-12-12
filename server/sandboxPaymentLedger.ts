@@ -83,16 +83,22 @@ export async function recordVerifiedSandboxCoursePayment(
       return 'duplicate';
     }
     if (event.exists) throw new Error('El evento ya existe sin su transacción de pago.');
-    if (access.exists && (access.get('source') !== 'sandbox_paypal' ||
-        access.get('paymentSubscriptionId') !== payment.subscriptionId ||
-        access.get('active') !== true || !(access.get('expiresAt') instanceof Timestamp))) {
+    const accessRequiresCode = access.get('requiresManualCode') === true &&
+      access.get('manualCodeRedeemed') !== true;
+    if (access.exists && !accessRequiresCode &&
+        (access.get('source') !== 'sandbox_paypal' ||
+          access.get('paymentSubscriptionId') !== payment.subscriptionId ||
+          access.get('active') !== true || !(access.get('expiresAt') instanceof Timestamp))) {
       throw new Error('La matrícula existente requiere conciliación antes de registrar el pago.');
     }
-    const existingExpiry = access.exists ? access.get('expiresAt').toMillis() : 0;
+    const existingExpiry = access.exists && access.get('expiresAt') instanceof Timestamp
+      ? access.get('expiresAt').toMillis()
+      : 0;
     transaction.set(accessRef, {
       active: true,
       expiresAt: Timestamp.fromMillis(Math.max(existingExpiry, payment.paidThroughMs)),
       source: 'sandbox_paypal',
+      requiresManualCode: false,
       paymentSubscriptionId: payment.subscriptionId,
       updatedAt: FieldValue.serverTimestamp(),
     });

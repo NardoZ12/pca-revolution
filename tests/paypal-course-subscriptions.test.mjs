@@ -150,7 +150,7 @@ test('no permite cancelar una suscripción ajena ni contacta PayPal', async () =
   assert.equal(fetchCalls, 0);
 });
 
-test('un webhook de cobro retrasado no reactiva una suscripción ya cancelada', async () => {
+test('un webhook de cobro retrasado no reactiva una suscripción cancelada y libera acceso marcado', async () => {
   const courseId = 'ingles-bilingue-caribe';
   const subscriptionId = 'I-subscription1';
   const checkoutId = 'checkout-id-1234567890';
@@ -165,6 +165,12 @@ test('un webhook de cobro retrasado no reactiva una suscripción ya cancelada', 
       planId,
       status: 'cancelled',
       lastSubscriptionEventAt: cancelledAt,
+    },
+    [`students/${user.uid}/course_access/${courseId}`]: {
+      active: true,
+      source: 'manual_code',
+      requiresManualCode: true,
+      manualCodeRedeemed: false,
     },
   });
   const fetcher = async url => {
@@ -222,4 +228,5 @@ test('un webhook de cobro retrasado no reactiva una suscripción ya cancelada', 
   assert.equal(access.active, true);
   assert.equal(access.paymentSubscriptionId, subscriptionId);
   assert.equal(access.expiresAt.toMillis(), Date.parse('2026-08-01T10:00:00.000Z'));
+  assert.equal(access.requiresManualCode, false);
 });

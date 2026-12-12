@@ -39,6 +39,7 @@ import { getEnrolledCurricula } from '../lib/curriculumEnrollment.ts';
 import { LoadingScreen } from './LoadingScreen.tsx';
 import { assertStudyProgressConfiguration, emptyStudyProgress, parseStudyProgress, saveStudyProgress, type StudyProgress, type StudyProgressChange } from '../lib/studyProgress.ts';
 import { isFeatureEnabled } from '../lib/featureFlags.ts';
+import { PublishedCourseCurriculumPlayer } from './PublishedCourseCurriculumPlayer.tsx';
 
 const studyProgressSyncEnabled = isFeatureEnabled(import.meta.env.VITE_ENABLE_STUDY_PROGRESS_SYNC);
 const verifiedEnrollmentsEnabled = isFeatureEnabled(import.meta.env.VITE_ENABLE_VERIFIED_ENROLLMENTS);
@@ -240,7 +241,7 @@ export const CURRICULA_DATABASE: Record<string, CourseCurriculumData> = {
               fileName: 'PuntaCanaAcademy_Guia_Recepcion_Huespedes_v1.pdf',
               fileSize: '2.4 MB',
               totalPages: 14,
-              previewContent: 'DOCUMENTO OFICIAL PUNTA CANA ACADEMY\n\nCONTENIDO TEMÁTICO:\n1. 50 Frases de Cortesía Inmediata para Recepcionistas Bilingües.\n2. Cuadro Fonético de Pronunciación para Nombres y Apellidos Anglosajones.\n3. Protocolo de asignación de amenidades de luna de miel y aniversarios.\n4. Plantilla de Check-list de Entrega de Habitación y Conexión Wi-Fi.\n\nDocente: Prof. Nardo Zorrilla\nDepartamento de Idiomas y Hospitalidad - Sede Friusa, Bávaro.'
+              previewContent: 'DOCUMENTO OFICIAL PUNTA CANA ACADEMY\n\nCONTENIDO TEMÁTICO:\n1. 50 Frases de Cortesía Inmediata para Recepcionistas Bilingües.\n2. Cuadro Fonético de Pronunciación para Nombres y Apellidos Anglosajones.\n3. Protocolo de asignación de amenidades de luna de miel y aniversarios.\n4. Plantilla de Check-list de Entrega de Habitación y Conexión Wi-Fi.\n\nDocente: Prof. Nardo Zorrilla\nDepartamento de Idiomas y Hospitalidad - Campus virtual.'
             },
             quiz: {
               title: 'Evaluación Obligatoria: Saludos y Protocolo de Check-In',
@@ -725,13 +726,25 @@ export const CourseCurriculumPlayer: React.FC<CourseCurriculumPlayerProps> = ({
   const initialCurriculum = enrolledCurricula.find(course =>
     course.id === initialCourseId || course.curriculumKey === initialCourseId
   );
+  const [selectedCourseId, setSelectedCourseId] = useState<string | null>(initialCurriculum?.id || null);
   const [selectedCourseKey, setSelectedCourseKey] = useState<string | null>(initialCurriculum?.curriculumKey || null);
-  const [showCourseSelectorModal, setShowCourseSelectorModal] = useState<boolean>(!initialCurriculum?.curriculumKey);
+  const [showCourseSelectorModal, setShowCourseSelectorModal] = useState<boolean>(!initialCurriculum);
   const [loadedCourseKey, setLoadedCourseKey] = useState<string | null>(null);
   const [progressLoadError, setProgressLoadError] = useState(false);
   const [progressLoadRevision, setProgressLoadRevision] = useState(0);
   const [isSavingProgress, setIsSavingProgress] = useState(false);
   const progressSavePending = useRef(false);
+
+  useEffect(() => {
+    if (!initialCourseId) return;
+    const initial = enrolledCurricula.find(course =>
+      course.id === initialCourseId || course.curriculumKey === initialCourseId
+    );
+    if (!initial) return;
+    setSelectedCourseId(initial.id);
+    setSelectedCourseKey(initial.curriculumKey);
+    setShowCourseSelectorModal(false);
+  }, [initialCourseId]);
 
   const selectedCurriculum = selectedCourseKey && enrolledCurricula.some(course => course.curriculumKey === selectedCourseKey)
     ? CURRICULA_DATABASE[selectedCourseKey]
@@ -1384,6 +1397,17 @@ export const CourseCurriculumPlayer: React.FC<CourseCurriculumPlayerProps> = ({
   const totalSlidesInView = activeSlidesList.length;
   const currentSlide = activeSlidesList[currentSlideIndex] || activeSlidesList[0];
 
+  if (!selectedCurriculum && selectedCourseId && !showCourseSelectorModal) {
+    return (
+      <PublishedCourseCurriculumPlayer
+        courseId={selectedCourseId}
+        courseTitle={enrolledCurricula.find(course => course.id === selectedCourseId)?.title || 'Curso'}
+        student={student}
+        onBackToDashboard={onBackToDashboard}
+      />
+    );
+  }
+
   // ====================================================================
   // SCREEN 1: REQUIREMENT 1 - COURSE SELECTOR HUB
   // ====================================================================
@@ -1441,7 +1465,17 @@ export const CourseCurriculumPlayer: React.FC<CourseCurriculumPlayerProps> = ({
                 return (
                   <div key={course.id} className="rounded-2xl border-2 border-slate-800 bg-[#050b18] p-5 sm:p-6 space-y-3">
                     <h3 className="text-base sm:text-lg font-black text-white">{course.title}</h3>
-                    <p className="text-xs text-slate-400">El plan de estudio de este curso aún no está disponible.</p>
+                    <p className="text-xs text-slate-400">Consulta el temario publicado por el docente; los avances históricos de otros cursos no se modifican.</p>
+                    <button
+                      onClick={() => {
+                        setSelectedCourseId(course.id);
+                        setSelectedCourseKey(null);
+                        setShowCourseSelectorModal(false);
+                      }}
+                      className="w-full btn-gradient-cyan py-3 rounded-xl text-slate-950 font-black text-xs"
+                    >
+                      Abrir aula de este curso
+                    </button>
                   </div>
                 );
               }
@@ -1527,6 +1561,7 @@ export const CourseCurriculumPlayer: React.FC<CourseCurriculumPlayerProps> = ({
                       if (progressSavePending.current) return;
                       setLoadedCourseKey(null);
                       if (key === selectedCourseKey) setProgressLoadRevision(revision => revision + 1);
+                      setSelectedCourseId(course.id);
                       setSelectedCourseKey(key);
                       setShowCourseSelectorModal(false);
                     }}
@@ -2198,7 +2233,7 @@ export const CourseCurriculumPlayer: React.FC<CourseCurriculumPlayerProps> = ({
 
                         {/* Slide Footer */}
                         <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between text-[11px] text-slate-500">
-                          <span>Campus Virtual & Sede Friusa</span>
+                          <span>Campus Virtual</span>
                           <span>{curriculum.courseTitle}</span>
                         </div>
 

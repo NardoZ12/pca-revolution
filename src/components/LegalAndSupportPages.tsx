@@ -54,7 +54,7 @@ export const PrivacyPolicyPage: React.FC<SubPageProps> = ({ onBack, onOpenPricin
           <section className="space-y-3">
             <h2 className="text-lg font-bold text-white">1. Compromiso de Protección de Datos</h2>
             <p>
-              En Punta Cana Academy (en adelante, &ldquo;la Academia&rdquo;), respetamos profundamente la confidencialidad de nuestros alumnos, postulantes y visitantes. Esta política rige la recopilación, almacenamiento y tratamiento de información en nuestras instalaciones físicas en Friusa (Plaza Doña Bélgica) y en nuestra plataforma digital interactiva.
+              En Punta Cana Academy (en adelante, &ldquo;la Academia&rdquo;), respetamos la confidencialidad de nuestros alumnos, postulantes y visitantes. Esta política rige el tratamiento de información en nuestra plataforma digital.
             </p>
           </section>
 
@@ -65,7 +65,7 @@ export const PrivacyPolicyPage: React.FC<SubPageProps> = ({ onBack, onOpenPricin
             </p>
             <ul className="list-disc pl-5 space-y-1.5 text-slate-300">
               <li>Datos de contacto e identificación: nombre, correo electrónico, número telefónico / WhatsApp.</li>
-              <li>Historial académico, calificaciones y asistencias a clases presenciales y virtuales.</li>
+              <li>Historial académico, calificaciones y asistencias.</li>
               <li>Preferencias de cursos, niveles de idiomas e intereses de desarrollo profesional.</li>
               <li>Datos de autenticación segura (Passkeys biométricas o credenciales cifradas).</li>
             </ul>
@@ -135,7 +135,7 @@ export const TermsOfServicePage: React.FC<SubPageProps> = ({ onBack, onOpenPrici
             Términos y Condiciones de Servicio
           </h1>
           <p className="text-xs sm:text-sm text-slate-400">
-            Punta Cana Academy • Sede Friusa & Plataforma Digital
+            Punta Cana Academy • Plataforma Digital
           </p>
         </div>
 
@@ -143,14 +143,14 @@ export const TermsOfServicePage: React.FC<SubPageProps> = ({ onBack, onOpenPrici
           <section className="space-y-3">
             <h2 className="text-lg font-bold text-white">1. Admisión y Matrícula</h2>
             <p>
-              El ingreso a los programas presenciales e híbridos de Punta Cana Academy se realiza mediante registro y aceptación del reglamento estudiantil. Los cupos para las clases presenciales en Friusa son limitados para mantener grupos reducidos y garantizar atención personalizada.
+              El ingreso a los programas online de Punta Cana Academy se realiza mediante registro y aceptación del reglamento estudiantil.
             </p>
           </section>
 
           <section className="space-y-3">
             <h2 className="text-lg font-bold text-white">2. Período de Prueba de 12 Días</h2>
             <p>
-              El plan de prueba gratuita otorga acceso irrestricto durante doce (12) días calendario consecutivos para evaluar la metodología docente, interactuar con el campus virtual y asistir a clases muestra en Friusa. No existe permanencia forzosa y el usuario puede cancelar en cualquier momento dentro de ese período.
+              Consulta con la academia las condiciones actuales de acceso a los cursos online.
             </p>
           </section>
 
@@ -162,9 +162,9 @@ export const TermsOfServicePage: React.FC<SubPageProps> = ({ onBack, onOpenPrici
           </section>
 
           <section className="space-y-3">
-            <h2 className="text-lg font-bold text-white">4. Conducta en Campus Físico y Virtual</h2>
+            <h2 className="text-lg font-bold text-white">4. Conducta en el Campus Virtual</h2>
             <p>
-              Mantenemos una política de respeto mutuo, inclusión y colaboración activa tanto en las aulas de Plaza Doña Bélgica como en los grupos de estudio digitales. Cualquier conducta contraria a estos valores conllevará la suspensión de los privilegios académicos.
+              Mantenemos una política de respeto mutuo, inclusión y colaboración activa en los espacios de estudio digitales. Cualquier conducta contraria a estos valores conllevará la suspensión de los privilegios académicos.
             </p>
           </section>
         </div>
@@ -218,7 +218,7 @@ export const CareersPage: React.FC<SubPageProps> = ({ onBack, onOpenPricing, onO
         <div className="space-y-6 mb-12">
           <div className="liquid-glass rounded-3xl p-6 sm:p-8 border border-cyan-900/40 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <div>
-              <span className="text-xs font-bold text-cyan-400 uppercase tracking-wider">Presencial Friusa / Híbrido</span>
+              <span className="text-xs font-bold text-cyan-400 uppercase tracking-wider">Online / Remoto</span>
               <h3 className="text-lg sm:text-xl font-bold text-white mt-1">Profesor(a) de Inglés Conversacional & Hospitalidad</h3>
               <p className="text-xs sm:text-sm text-slate-300 mt-1 max-w-xl">
                 Buscamos docentes con pronunciación nativa o C2 demostrable con experiencia en capacitación de personal hotelero y diplomacia.
@@ -250,10 +250,10 @@ export const CareersPage: React.FC<SubPageProps> = ({ onBack, onOpenPricing, onO
 
           <div className="liquid-glass rounded-3xl p-6 sm:p-8 border border-cyan-900/40 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <div>
-              <span className="text-xs font-bold text-cyan-400 uppercase tracking-wider">Presencial Friusa</span>
+              <span className="text-xs font-bold text-cyan-400 uppercase tracking-wider">Online / Remoto</span>
               <h3 className="text-lg sm:text-xl font-bold text-white mt-1">Coordinador(a) de Admisiones & Atención Estudiantil</h3>
               <p className="text-xs sm:text-sm text-slate-300 mt-1 max-w-xl">
-                Profesional proactivo(a) para atención en recepción, asesoría de inscripciones y seguimiento a matriculados en campus.
+                Profesional proactivo(a) para atención online, asesoría de inscripciones y seguimiento a estudiantes.
               </p>
             </div>
             <a
@@ -281,12 +281,12 @@ export const CareersPage: React.FC<SubPageProps> = ({ onBack, onOpenPricing, onO
 export const HelpCenterPage: React.FC<SubPageProps> = ({ onBack, onOpenPricing, onOpenCourses, onOpenFAQ }) => {
   const faqs = [
     {
-      q: '¿Dónde están ubicadas las clases presenciales?',
-      a: 'Nuestra sede presencial se encuentra en Av. Estados Unidos 41201, Plaza Doña Bélgica, Local L5 (Segundo Nivel), en Friusa, Bávaro / Punta Cana. Contamos con estacionamiento y fácil acceso al transporte público.',
+      q: '¿Cómo se imparten las clases?',
+      a: 'Los cursos se ofrecen online a través del campus virtual.',
     },
     {
       q: '¿Cómo funciona la prueba gratuita de 12 días?',
-      a: 'Al registrarte en el plan de prueba, obtienes acceso completo a la plataforma digital y derecho a asistir a dos clases presenciales en Friusa durante 12 días continuos. Si decides no continuar, puedes cancelar sin costo alguno.',
+      a: 'Consulta con la academia las condiciones actuales de acceso a los cursos.',
     },
     {
       q: '¿Los certificados tienen validez laboral?',
@@ -294,11 +294,11 @@ export const HelpCenterPage: React.FC<SubPageProps> = ({ onBack, onOpenPricing, 
     },
     {
       q: '¿Qué modalidades de pago aceptan?',
-      a: 'Aceptamos transferencias bancarias dominicanas (Banco Popular, Banreservas, BHD), tarjetas de crédito/débito internacionales, y pagos en efectivo en la caja de nuestra sede en Friusa.',
+      a: 'Consulta con la academia las opciones disponibles. Los pagos online aún no están habilitados.',
     },
     {
-      q: '¿Puedo cambiar de curso o modalidad durante mis estudios?',
-      a: 'Por supuesto. Nuestra política de flexibilidad te permite combinar clases presenciales en Friusa y sesiones virtuales según tu disponibilidad laboral.',
+      q: '¿Puedo cambiar de curso durante mis estudios?',
+      a: 'Contacta con la academia para consultar las opciones de cambio de curso.',
     },
   ];
 
@@ -337,7 +337,7 @@ export const HelpCenterPage: React.FC<SubPageProps> = ({ onBack, onOpenPricing, 
             Preguntas Frecuentes & Soporte
           </h1>
           <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-            Resolvemos tus dudas sobre admisión, metodología híbrida y pagos.
+            Resolvemos tus dudas sobre admisión, estudios online y pagos.
           </p>
         </div>
 
@@ -360,7 +360,7 @@ export const HelpCenterPage: React.FC<SubPageProps> = ({ onBack, onOpenPricing, 
         <div className="liquid-glass-deep rounded-3xl p-6 sm:p-8 border border-cyan-500/30 text-center space-y-4">
           <h3 className="text-lg font-bold text-white">¿Aún tienes dudas?</h3>
           <p className="text-xs text-slate-300 max-w-md mx-auto">
-            Escríbenos directamente por WhatsApp o llama a nuestra oficina en Friusa.
+            Escríbenos directamente por WhatsApp o llámanos.
           </p>
           <div className="flex flex-wrap items-center justify-center gap-4 pt-2">
             <a

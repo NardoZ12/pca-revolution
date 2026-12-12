@@ -6,6 +6,8 @@ import { getLiveKitTokenResponse } from './server/livekitAccess.ts';
 import { disabledPayPalHandler } from './server/paypalDisabled.ts';
 import { handlePayPalCourseSubscriptionRequest } from './server/paypalCourseSubscriptions.ts';
 import { handleTeacherApprovalRequest } from './server/teacherApproval.ts';
+import { redeemStudentEnrollmentCode } from './server/studentEnrollment.ts';
+import { getStudentTaskAttachmentUrl } from './server/studentTaskAttachment.ts';
 
 dotenv.config({ path: ['.env.local', '.env'] });
 
@@ -48,6 +50,25 @@ app.post('/api/admin/teacher-approval', async (req, res) => {
   const result = await handleTeacherApprovalRequest({
     authorization: req.headers.authorization,
     body: req.body,
+  });
+  return res.status(result.status).json(result.body);
+});
+
+app.post('/api/student/redeem-code', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const result = await redeemStudentEnrollmentCode({
+    authorization: req.headers.authorization,
+    body: req.body,
+  });
+  return res.status(result.status).json(result.body);
+});
+
+app.get('/api/submissions/attachment-url', async (req, res) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.setHeader('Vary', 'Authorization');
+  const result = await getStudentTaskAttachmentUrl({
+    authorization: req.headers.authorization,
+    submissionId: req.query.submissionId,
   });
   return res.status(result.status).json(result.body);
 });

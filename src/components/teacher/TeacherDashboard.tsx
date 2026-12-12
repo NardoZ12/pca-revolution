@@ -58,6 +58,9 @@ import { LiveKitVideo } from '../LiveKitVideo.tsx';
 import { RoomAudioStatus } from '../RoomAudioStatus.tsx';
 import { getTeacherCoursePresentation, recoverTeacherCourse } from '../../lib/teacherCoursePresentation.ts';
 import { auth, sendEmailVerification } from '../../lib/firebase.ts';
+import { getStudentTaskAttachmentUrl } from '../../lib/studentTaskAttachments.ts';
+import { performJustificationReview } from '../../lib/justificationReviewResult.ts';
+import { saveTeacherPublicPhoto } from '../../lib/teacherPublicPhoto.ts';
 import { Logo } from '../Logo.tsx';
 import { CourseCurriculumPlayer } from '../CourseCurriculumPlayer.tsx';
 import { 
@@ -253,7 +256,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   const [newCoursePrice, setNewCoursePrice] = useState<number>(29.99);
   const [newCourseLevel, setNewCourseLevel] = useState<'Principiante' | 'Intermedio' | 'Avanzado'>('Intermedio');
   const [newCourseDuration, setNewCourseDuration] = useState('8 Semanas (48 horas lectivas)');
-  const [newCourseModality, setNewCourseModality] = useState<'Virtual' | 'Presencial en Friusa' | 'Semipresencial'>('Virtual');
+  const [newCourseModality, setNewCourseModality] = useState<'Virtual'>('Virtual');
   const [newCourseSchedule, setNewCourseSchedule] = useState('Martes y Jueves 7:00 PM - 9:00 PM');
   const [newCourseDesc, setNewCourseDesc] = useState('Aprende a comunicarte con soltura en los escenarios más exigentes de la hotelería 5 estrellas en Punta Cana: recepción, concierge, atención telefónica, resolución de quejas y venta sugestiva de servicios.');
   const [newCourseMethodology, setNewCourseMethodology] = useState('Clases prácticas interactivas con simulaciones de roles en vivo, retroalimentación personalizada, presentaciones multimedia y entregas evaluadas paso a paso.');
@@ -956,9 +959,39 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
     }
   };
 
+  const handleOpenSubmissionAttachment = async (submission: StudentTaskSubmission) => {
+    if (!submission.attachmentPath) {
+      showToast('Esta entrega no tiene un archivo adjunto disponible.');
+      return;
+    }
+    const downloadWindow = window.open('about:blank', '_blank');
+    if (!downloadWindow) {
+      showToast('Permite las ventanas emergentes para abrir el archivo adjunto.');
+      return;
+    }
+    downloadWindow.opener = null;
+    try {
+      const url = await getStudentTaskAttachmentUrl(submission.id);
+      downloadWindow.location.replace(url);
+    } catch (error) {
+      downloadWindow.close();
+      console.error('No se pudo abrir el archivo adjunto de la entrega.', error);
+      showToast(error instanceof Error
+        ? error.message
+        : 'No se pudo abrir el archivo adjunto. Inténtalo de nuevo.');
+    }
+  };
+
   // Review absence justification and sync in REAL TIME with student dashboard (Requirement 26)
   const handleReviewJustification = async (justId: string, status: 'approved' | 'rejected', notes: string) => {
-    await reviewStudentJustification(justId, status, notes);
+    const result = await performJustificationReview(
+      () => reviewStudentJustification(justId, status, notes),
+    );
+    if (!result.ok) {
+      console.warn('No se pudo guardar la revisión del justificante:', result.error);
+      showToast('No se pudo guardar la revisión del justificante. Inténtalo de nuevo.');
+      return;
+    }
     setSelectedJustificationForReview(null);
     showToast(`Justificante ${status === 'approved' ? 'Aprobado' : 'Rechazado'} y sincronizado en tiempo real con el alumno.`);
   };
@@ -1302,7 +1335,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
       certification: newCourseCertification.trim(),
       explanatoryVideoUrl: newCourseExplanatoryVideo.trim(),
       duration: newCourseDuration.trim(),
-      modality: existing?.modality ?? 'Virtual',
+      modality: newCourseModality,
       schedule: newCourseSchedule.trim(),
       level: newCourseLevel,
       proCaribeEligible: existing?.proCaribeEligible ?? true,
@@ -1363,28 +1396,28 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
       category: publicOriginal && existing?.category === newCourse.category
         ? publicOriginal.category
         : categoryMap[newCourse.category] || newCourse.category,
-      instructor: publicOriginal?.instructor || instructor.displayName,
-      instructorRole: publicOriginal?.instructorRole || instructor.specialty || '',
-      instructorAvatar: publicOriginal?.instructorAvatar || instructor.avatarUrl || '',
+      instructor: instructor.displayName,
+      instructorRole: instructor.specialty || '',
+      instructorAvatar: instructor.avatarUrl || '',
       level: newCourse.level,
       duration: newCourse.duration || '',
       schedule: newCourse.schedule || '',
-      modality: publicOriginal?.modality || '100% Virtual',
+      modality: '100% Virtual',
       students: existing?.enrolledStudentsCount || 0,
       rating: publicOriginal?.rating ?? newCourse.rating,
       coverImage: newCourse.thumbnail,
       description: newCourse.description,
-      longDescription: publicOriginal?.longDescription || newCourse.description,
+      longDescription: newCourse.description,
       badge: isDraft ? 'Borrador' : publicOriginal?.badge || 'Curso Oficial',
-      highlights: publicOriginal?.highlights || [
+      highlights: [
         `Docente: ${instructor.displayName}`,
         'Clases interactivas y sesiones en vivo',
         'Certificación Oficial Punta Cana Academy'
       ],
-      whatYouWillLearn: publicOriginal?.whatYouWillLearn || creationUnits.flatMap(u => u.topics.map(t => t.title)).slice(0, 4),
-      syllabus: creationUnits.map((u, index) => ({
+      whatYouWillLearn: creationUnits.flatMap(u => u.topics.map(t => t.title)).slice(0, 4),
+      syllabus: creationUnits.map(u => ({
         module: u.title,
-        duration: publicOriginal?.syllabus?.[index]?.duration || 'Duración por definir',
+        duration: 'Duración por definir',
         topics: u.topics.map(t => t.title),
       })),
       certification: newCourse.certification || '',
@@ -1515,7 +1548,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
       } else if (q.includes('vivo') || q.includes('clase') || q.includes('aula')) {
         reply = 'En la pestaña "Aula Virtual en Vivo" puedes iniciar tu clase con video HD, compartir tus diapositivas o pantalla, usar la pizarra y responder dudas en el chat. Al terminar, la asistencia de tus alumnos se registra de forma automática.';
       } else {
-        reply = `Comprendo tu consulta sobre "${query}". Como profesor de Punta Cana Academy, cuentas con autonomía completa para fijar el precio de tus cursos, estructurar tus recursos didácticos y calificar a tus estudiantes. Si necesitas apoyo pedagógico adicional, nuestro equipo de coordinación docente está disponible en Sede Friusa y por WhatsApp.`;
+        reply = `Comprendo tu consulta sobre "${query}". Como profesor de Punta Cana Academy, cuentas con autonomía completa para fijar el precio de tus cursos, estructurar tus recursos didácticos y calificar a tus estudiantes. Si necesitas apoyo pedagógico adicional, contacta al equipo de coordinación docente por WhatsApp.`;
       }
 
       setChatbotMessages(prev => [...prev, {
@@ -2334,7 +2367,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                         <span>Paso 1: Identidad del Curso y Modalidad de Enseñanza</span>
                       </h3>
                       <p className="text-xs text-slate-400 mt-0.5">
-                        Define el título comercial, subtítulo, duración y si las clases se impartirán en campus virtual o en nuestra sede física de Friusa.
+                        Define el título comercial, subtítulo y duración del curso online.
                       </p>
                     </div>
 
@@ -2395,7 +2428,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                         </select>
                       </div>
 
-                      {/* Modalidad Selector (Virtual activo, Presencial y Semipresencial bloqueados) - Req 7 */}
+                      {/* Modalidad virtual */}
                       <div className="md:col-span-2">
                         <div className="flex items-center justify-between mb-2">
                           <label className="block text-xs font-bold text-slate-300">
@@ -2405,7 +2438,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                             Solo modalidad 100% Virtual habilitada
                           </span>
                         </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div className="grid grid-cols-1 gap-3">
                           <button
                             type="button"
                             onClick={() => setNewCourseModality('Virtual')}
@@ -2422,35 +2455,6 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                             </p>
                           </button>
 
-                          <div className="p-3 rounded-xl border border-slate-800 bg-slate-900/40 text-slate-500 opacity-60 cursor-not-allowed relative">
-                            <div className="flex items-center justify-between mb-1">
-                              <span className="font-bold text-xs text-slate-400 flex items-center gap-1">
-                                <Lock className="w-3 h-3 text-amber-500" />
-                                Presencial en Friusa
-                              </span>
-                              <span className="text-[9px] px-1.5 py-0.2 bg-slate-800 text-amber-400 rounded border border-amber-500/30 font-bold">
-                                Bloqueado
-                              </span>
-                            </div>
-                            <p className="text-[10px] text-slate-500 leading-relaxed">
-                              Temporalmente inhabilitado. Se abrirá próximamente para convocatorias en sede física.
-                            </p>
-                          </div>
-
-                          <div className="p-3 rounded-xl border border-slate-800 bg-slate-900/40 text-slate-500 opacity-60 cursor-not-allowed relative">
-                            <div className="flex items-center justify-between mb-1">
-                              <span className="font-bold text-xs text-slate-400 flex items-center gap-1">
-                                <Lock className="w-3 h-3 text-amber-500" />
-                                Semipresencial
-                              </span>
-                              <span className="text-[9px] px-1.5 py-0.2 bg-slate-800 text-amber-400 rounded border border-amber-500/30 font-bold">
-                                Bloqueado
-                              </span>
-                            </div>
-                            <p className="text-[10px] text-slate-500 leading-relaxed">
-                              Temporalmente inhabilitado. Las clases presenciales híbridas están pausadas por ahora.
-                            </p>
-                          </div>
                         </div>
                       </div>
 
@@ -2682,7 +2686,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                               <span>Examinar Archivos</span>
                               <input
                                 type="file"
-                                accept="image/*"
+                                accept="image/jpeg,image/png,image/webp"
                                 onChange={handleUploadThumbnailFile}
                                 className="hidden"
                               />
@@ -4247,20 +4251,25 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                           <span>Subir / Cambiar Foto de Perfil</span>
                           <input
                             type="file"
-                            accept="image/*"
+                            accept="image/jpeg,image/png,image/webp"
                             className="hidden"
-                            onChange={(e) => {
-                              const file = e.target.files?.[0];
-                              if (file) {
-                                const reader = new FileReader();
-                                reader.onloadend = () => {
-                                  const newUrl = reader.result as string;
-                                  const updated = { ...instructor, avatarUrl: newUrl };
-                                  setInstructor(updated);
-                                  saveStoredInstructor(updated);
-                                  showToast('¡Foto de perfil actualizada con éxito!');
-                                };
-                                reader.readAsDataURL(file);
+                            onChange={async (e) => {
+                              const input = e.currentTarget;
+                              const file = input.files?.[0];
+                              if (!file) return;
+                              input.disabled = true;
+                              try {
+                                const avatarUrl = await saveTeacherPublicPhoto(instructor.uid, file);
+                                const updated = { ...instructor, avatarUrl };
+                                setInstructor(updated);
+                                saveStoredInstructor(updated);
+                                showToast('Foto de perfil actualizada.');
+                              } catch (error) {
+                                console.warn('No se pudo guardar la foto docente:', error);
+                                showToast(error instanceof Error ? error.message : 'No se pudo guardar la foto.');
+                              } finally {
+                                input.value = '';
+                                input.disabled = false;
                               }
                             }}
                           />
@@ -4575,6 +4584,16 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                   <FileText className="w-3.5 h-3.5" />
                   <span>Adjunto: {selectedSubmissionForReview.attachmentName}</span>
                 </div>
+              )}
+              {selectedSubmissionForReview.attachmentPath && (
+                <button
+                  type="button"
+                  onClick={() => handleOpenSubmissionAttachment(selectedSubmissionForReview)}
+                  className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/30 bg-cyan-950/50 px-2.5 py-1.5 text-[11px] font-bold text-cyan-200 hover:bg-cyan-900/60"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Descargar archivo adjunto
+                </button>
               )}
             </div>
 

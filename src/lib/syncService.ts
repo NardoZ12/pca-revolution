@@ -284,11 +284,14 @@ export async function submitStudentTask(data: {
   topicId: string;
   topicTitle: string;
   submissionText: string;
+  submissionId?: string;
   attachmentName?: string;
+  attachmentPath?: string;
 }): Promise<StudentTaskSubmission> {
+  const { submissionId, ...submissionData } = data;
   const newSubmission: StudentTaskSubmission = {
-    ...data,
-    id: `sub_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+    ...submissionData,
+    id: submissionId || `sub_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
     submittedAt: 'Hoy, hace un momento',
     status: 'pending'
   };

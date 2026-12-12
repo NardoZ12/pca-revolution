@@ -170,8 +170,10 @@ async function prepareCheckout(
   }
   const existingAccess = await dependencies.firestore.doc(`students/${user.uid}/course_access/${courseId}`).get();
   const expiresAt = existingAccess.get('expiresAt');
+  const requiresManualCode = existingAccess.get('requiresManualCode') === true &&
+    existingAccess.get('manualCodeRedeemed') !== true;
   if (existingAccess.get('active') === true && expiresAt instanceof Timestamp &&
-      expiresAt.toMillis() > dependencies.now()) {
+      expiresAt.toMillis() > dependencies.now() && !requiresManualCode) {
     return success(409, { error: 'Ya tienes acceso activo a este curso.' });
   }
   const existingSubscriptions = await dependencies.firestore.collection('sandbox_payment_subscriptions')
@@ -421,8 +423,11 @@ async function handleVerifiedWebhook(
       const existingExpiry = currentAccess.exists && currentAccess.get('expiresAt') instanceof Timestamp
         ? currentAccess.get('expiresAt').toMillis()
         : 0;
-      if (currentAccess.exists && (currentAccess.get('source') !== 'sandbox_paypal' ||
-          currentAccess.get('paymentSubscriptionId') !== subscriptionId)) {
+      const currentAccessRequiresCode = currentAccess.get('requiresManualCode') === true &&
+        currentAccess.get('manualCodeRedeemed') !== true;
+      if (currentAccess.exists && !currentAccessRequiresCode &&
+          (currentAccess.get('source') !== 'sandbox_paypal' ||
+            currentAccess.get('paymentSubscriptionId') !== subscriptionId)) {
         throw new Error('La matrícula existente requiere conciliación.');
       }
       const nextExpiry = Math.max(existingExpiry, paidThroughMs);
@@ -430,6 +435,7 @@ async function handleVerifiedWebhook(
         active: true,
         expiresAt: Timestamp.fromMillis(nextExpiry),
         source: 'sandbox_paypal',
+        requiresManualCode: false,
         paymentSubscriptionId: subscriptionId,
         updatedAt: FieldValue.serverTimestamp(),
       });
@@ -494,6 +500,7 @@ async function handleVerifiedWebhook(
             active: true,
             expiresAt: Timestamp.fromMillis(expiryMs),
             source: 'sandbox_paypal',
+            requiresManualCode: false,
             paymentSubscriptionId: subscriptionId,
             updatedAt: FieldValue.serverTimestamp(),
           }, { merge: true });

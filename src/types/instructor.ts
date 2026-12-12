@@ -88,6 +88,7 @@ export interface StudentTaskSubmission {
   status: 'pending' | 'graded' | 'needs_revision';
   submissionText: string;
   attachmentName?: string;
+  attachmentPath?: string;
   attachmentUrl?: string;
   grade?: number;
   teacherFeedback?: string;

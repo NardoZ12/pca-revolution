@@ -25,16 +25,16 @@ const FAQ_DATA: FAQItem[] = [
     id: 'prueba-12-dias',
     category: 'admisiones',
     question: '¿Cómo funciona exactamente la prueba gratuita de 12 días?',
-    answer: 'Al registrarte en línea obtienes acceso ilimitado e inmediato al aula virtual y a los módulos introductorios de tu programa, además del derecho de asistir a dos clases presenciales en nuestro campus de Friusa. Durante estos 12 días puedes evaluar la metodología, interactuar con los docentes y comprobar la plataforma sin ningún compromiso de pago ni permanencia.',
+    answer: 'Contacta con la academia para conocer las condiciones actuales de acceso al aula virtual y a los cursos online.',
     highlight: 'Acceso inmediato sin tarjeta de crédito obligatoria ni compromiso.',
     icon: Clock,
   },
   {
-    id: 'ubicacion-presencial',
+    id: 'modalidad-online',
     category: 'academia',
-    question: '¿Dónde está ubicada la sede presencial y qué facilidades tiene?',
-    answer: 'Nuestro campus físico está ubicado en la Av. Estados Unidos 41201, Plaza Doña Bélgica, Local L5 (Segundo Nivel), en Friusa, Bávaro / Punta Cana. Las aulas cuentan con aire acondicionado de alta eficiencia, conectividad de fibra óptica dedicada, pantallas interactivas de proyección y parqueo vigilado.',
-    highlight: 'Ubicación céntrica en Friusa con fácil acceso en transporte público.',
+    question: '¿Cómo se imparten las clases?',
+    answer: 'Los cursos de Punta Cana Academy se imparten online a través del campus virtual.',
+    highlight: 'Modalidad 100% online.',
     icon: MapPin,
   },
   {
@@ -49,7 +49,7 @@ const FAQ_DATA: FAQItem[] = [
     id: 'turnos-rotativos',
     category: 'academia',
     question: 'Trabajo en hotelería con turnos rotativos, ¿puedo estudiar a mi propio ritmo?',
-    answer: '¡Totalmente! Diseñamos nuestra metodología híbrida y 100% online pensando específicamente en la realidad laboral de la zona este. Si tu turno te impide asistir a una sesión presencial en Friusa, todas las clases quedan grabadas en alta definición en el aula virtual con acceso las 24 horas del día, los 7 días de la semana, para que avances a tu conveniencia sin perder el ritmo.',
+    answer: 'Las clases son online. Consulta con la academia los horarios y recursos disponibles para cada curso.',
     highlight: 'Flexibilidad 24/7 adaptada a turnos rotativos de resorts y aeropuertos.',
     icon: Clock,
   },
@@ -65,8 +65,8 @@ const FAQ_DATA: FAQItem[] = [
     id: 'metodos-pago',
     category: 'pagos',
     question: '¿Cuáles métodos de pago están disponibles?',
-    answer: 'Aceptamos transferencias bancarias dominicanas a nuestras cuentas corporativas en Banco Popular Dominicano, Banreservas y Banco BHD; pagos seguros en línea con tarjetas de crédito/débito internacionales (Visa, MasterCard, American Express); y pagos en efectivo o tarjeta directamente en la recepción de nuestra sede en Friusa.',
-    highlight: 'Transferencias bancarias locales en RD, tarjetas y caja presencial.',
+    answer: 'Consulta con la academia las opciones disponibles para realizar tu pago. Los pagos online aún no están habilitados.',
+    highlight: 'Consulta los medios de pago disponibles.',
     icon: CreditCard,
   },
   {
@@ -133,7 +133,7 @@ export const FAQSection: React.FC<FAQSectionProps> = ({
             Resolvemos tus dudas sobre <span className="text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-sky-400">Punta Cana Academy</span>
           </h2>
           <p className="text-slate-300 text-xs sm:text-sm md:text-base mt-2 leading-relaxed">
-            Conoce todo sobre nuestra sede en Friusa, el proceso de admisión en línea, la prueba gratuita de 12 días y la validez laboral de tus certificados.
+            Conoce más sobre la admisión en línea y nuestros cursos online.
           </p>
         </div>
 
@@ -230,7 +230,7 @@ export const FAQSection: React.FC<FAQSectionProps> = ({
                 ¿Tienes alguna otra duda o consulta especial?
               </h3>
               <p className="text-xs text-slate-300 mt-0.5">
-                Nuestro equipo de admisiones en Friusa te responde en tiempo real por WhatsApp o teléfono.
+                Contacta con nuestro equipo de admisiones por WhatsApp o teléfono.
               </p>
             </div>
           </div>

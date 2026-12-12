@@ -98,7 +98,9 @@ export async function issueLiveKitToken(
       ? expiresAtMillis(membership.expiresAt)
       : undefined;
     const expiresAtInvalid = membership?.expiresAt !== undefined && expiresAt === null;
-    if (membership?.active !== true || publicCourse?.status !== 'published' ||
+    if (membership?.active !== true ||
+        (membership.requiresManualCode === true && membership.manualCodeRedeemed !== true) ||
+        publicCourse?.status !== 'published' ||
         expiresAtInvalid ||
         (typeof expiresAt === 'number' && expiresAt <= Date.now())) {
       throw new LiveKitAccessError(403, 'No tienes acceso a esta clase.');
